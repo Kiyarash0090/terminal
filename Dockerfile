@@ -11,17 +11,24 @@ WORKDIR /app
 ENV PIP_BREAK_SYSTEM_PACKAGES=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_PREFER_BINARY=1 \
+    YTDLP_POT_PROVIDER="http://127.0.0.1:4416" \
     BOT_API_BASE_URL="http://127.0.0.1:8081" \
     BOT_API_LOCAL="1" \
     BOT_API_MAX_UPLOAD_MB="2000"
 
-# Install system dependencies
+# Install system dependencies (including build tools, canvas dependencies, ffmpeg, curl, proxychains, tini, etc.)
 RUN apt-get update && apt-get install -y \
     git \
     python3 \
     python3-pip \
     python3-dev \
     build-essential \
+    pkg-config \
+    libcairo2-dev \
+    libpango1.0-dev \
+    libjpeg-dev \
+    libgif-dev \
+    librsvg2-dev \
     ffmpeg \
     curl \
     unzip \
@@ -74,15 +81,19 @@ RUN if [ -f "telegram_bot/proxychains.conf" ]; then \
     fi
 
 # Clone and install bgutil-ytdlp-pot-provider plugin and server to /opt/bgutil
-RUN git clone https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git /opt/bgutil \
+RUN git clone --depth 1 https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git /opt/bgutil \
     && if [ -d "/opt/bgutil/server" ]; then cd /opt/bgutil/server && npm install && (npx tsc || true); fi \
     && (pip3 install --no-cache-dir --break-system-packages --prefer-binary bgutil-ytdlp-pot-provider yt-dlp || true) \
-    && mkdir -p /root/.yt-dlp/plugins /root/yt-dlp-plugins /root/.config/yt-dlp \
+    && mkdir -p /root/.yt-dlp/plugins /root/yt-dlp-plugins /root/.config/yt-dlp /etc \
     && echo '--extractor-args "youtubepot:provider=http://127.0.0.1:4416"' > /etc/yt-dlp.conf \
     && cp /etc/yt-dlp.conf /root/.config/yt-dlp/config
 
+# Install node_engines dependencies if present (for youtubei.js / distube etc.)
+RUN if [ -f node_engines/package.json ]; then \
+        cd node_engines && npm install --omit=dev --no-audit --no-fund; \
+    fi
+
 # باینری و کتابخانه‌های musl سرور Bot API محلی از stage قبل
-# (در مسیر ایزوله کپی می‌شوند تا با glibc دبیان تداخل نداشته باشند)
 COPY --from=tgbotapi /usr/local/bin/telegram-bot-api /usr/local/bin/telegram-bot-api
 COPY --from=tgbotapi /lib/ /opt/tgbotapi/rootfs/lib/
 COPY --from=tgbotapi /usr/lib/ /opt/tgbotapi/rootfs/usr/lib/
@@ -92,16 +103,15 @@ RUN ln -sf /opt/tgbotapi/rootfs/lib/ld-musl-x86_64.so.1 /lib/ld-musl-x86_64.so.1
     && telegram-bot-api --version
 
 # ساخت دایرکتوری‌های مورد نیاز
-# --dir و --temp-dir سرور Bot API باید از قبل وجود داشته باشند، وگرنه سرور بی‌صدا می‌میرد.
-RUN mkdir -p downloads temp /opt/tgbotapi/data /opt/tgbotapi/temp
+RUN mkdir -p downloads temp /opt/tgbotapi/data /opt/tgbotapi/temp /opt/bgutil/server
 
-# Entrypoint: سرور Bot API محلی را در پس‌زمینه بالا می‌آورد و سپس برنامه اصلی را اجرا می‌کند
+# Entrypoint script
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh && bash -n /usr/local/bin/docker-entrypoint.sh
 
 RUN npm run build
 
-EXPOSE 3000 8081
+EXPOSE 3000 8081 4416
 
 ENV PORT=3000
 ENV NODE_ENV=production

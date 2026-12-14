@@ -6,7 +6,26 @@ BOT_API_DATA_DIR="${BOT_API_DATA_DIR:-/opt/tgbotapi/data}"
 BOT_API_TEMP_DIR="${BOT_API_TEMP_DIR:-/opt/tgbotapi/temp}"
 BOT_API_LOG_FILE="${BOT_API_LOG_FILE:-/opt/tgbotapi/bot-api.log}"
 
-# --dir و --temp-dir سرور Bot API باید از قبل وجود داشته باشند، وگرنه سرور بی‌صدا می‌میرد.
+POT_PORT="${POT_PORT:-4416}"
+POT_LOG_FILE="${POT_LOG_FILE:-/opt/bgutil/server/pot.log}"
+
+# 1. Start YouTube POT Provider server (bgutil) in background
+if [ -d "/opt/bgutil/server" ]; then
+  echo "[entrypoint] Starting YouTube POT Provider server on port ${POT_PORT}..."
+  cd /opt/bgutil/server
+  PORT="${POT_PORT}" node dist/index.js > "$POT_LOG_FILE" 2>&1 &
+  POT_PID=$!
+  cd /app
+  sleep 0.5
+  if kill -0 "$POT_PID" 2>/dev/null; then
+    echo "[entrypoint] YouTube POT Provider server started (PID: ${POT_PID})."
+  else
+    echo "[entrypoint] Warning: YouTube POT Provider server exited early or not built. Log output:"
+    cat "$POT_LOG_FILE" || true
+  fi
+fi
+
+# 2. Start local Telegram Bot API server in background
 mkdir -p "$BOT_API_DATA_DIR" "$BOT_API_TEMP_DIR" "$(dirname "$BOT_API_LOG_FILE")"
 
 API_ID="${TELEGRAM_API_ID:-${API_ID:-}}"
