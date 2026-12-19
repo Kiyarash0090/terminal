@@ -130,7 +130,7 @@ function safeMoveFile(src: string, dest: string) {
   }
 }
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT || process.env.SERVER_PORT || 3000);
 const app = express();
 
 app.use(cors({
