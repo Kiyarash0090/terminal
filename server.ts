@@ -1741,7 +1741,7 @@ app.get('/api/files/list', async (req: Request, res: Response) => {
           // Internal configs, servers, and sessions
           'server.ts', 'server.ts.orig', 'Dockerfile', 'nixpacks.toml', 'railway.json', 'README.md', 'proxychains.conf',
           'cookies.txt', 'instagram_accounts', 'instagram_page_info.json', 'instagram_session.json',
-          '.serverdash_config.json', '.serverdash_metrics.json', '.pot_config.json', '.terminal_cwd',
+          '.serverdash_config.json', '.serverdash_metrics.json', '.pot_config.json', '.bot_api_config.json', '.terminal_cwd',
           '.trash_map.json', '.aistudio', 'skills'
         ]);
 
@@ -4485,14 +4485,77 @@ app.post('/api/telegram-bot/stop', (req: Request, res: Response) => {
   res.json({ success: true, message: 'ربات تلگرام با موفقیت خاموش شد' });
 });
 
+const BOT_API_CONFIG_FILE = path.join(process.cwd(), '.bot_api_config.json');
+
+interface LocalBotApiConfig {
+  api_id: string;
+  api_hash: string;
+  updatedAt?: string;
+}
+
+function loadLocalBotApiConfig(): LocalBotApiConfig {
+  try {
+    if (fs.existsSync(BOT_API_CONFIG_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(BOT_API_CONFIG_FILE, 'utf-8'));
+      const api_id = typeof parsed?.api_id === 'string' || typeof parsed?.api_id === 'number'
+        ? String(parsed.api_id).trim()
+        : '';
+      const api_hash = typeof parsed?.api_hash === 'string' ? parsed.api_hash.trim() : '';
+      return { api_id, api_hash, updatedAt: parsed?.updatedAt };
+    }
+  } catch {}
+  return { api_id: '', api_hash: '' };
+}
+
+function saveLocalBotApiConfig(cfg: LocalBotApiConfig) {
+  const payload: LocalBotApiConfig = {
+    api_id: cfg.api_id.trim(),
+    api_hash: cfg.api_hash.trim(),
+    updatedAt: new Date().toISOString()
+  };
+  fs.writeFileSync(BOT_API_CONFIG_FILE, JSON.stringify(payload, null, 2), { encoding: 'utf-8', mode: 0o600 });
+}
+
+function maskApiHash(hash: string): string | null {
+  if (!hash) return null;
+  if (hash.length <= 6) return '•'.repeat(hash.length);
+  return `${'•'.repeat(8)}${hash.slice(-4)}`;
+}
+
+function resolveLocalBotApiCredentials(): {
+  apiId: string;
+  apiHash: string;
+  source: 'file' | 'env' | 'none';
+  hasSavedApiHash: boolean;
+} {
+  const saved = loadLocalBotApiConfig();
+  const envApiId = (process.env.TELEGRAM_API_ID || process.env.API_ID || '').trim();
+  const envApiHash = (process.env.TELEGRAM_API_HASH || process.env.API_HASH || '').trim();
+
+  const apiId = saved.api_id || envApiId;
+  const apiHash = saved.api_hash || envApiHash;
+
+  let source: 'file' | 'env' | 'none' = 'none';
+  if (saved.api_id || saved.api_hash) {
+    source = 'file';
+  } else if (envApiId || envApiHash) {
+    source = 'env';
+  }
+
+  return {
+    apiId,
+    apiHash,
+    source,
+    hasSavedApiHash: Boolean(saved.api_hash)
+  };
+}
+
 async function inspectLocalBotApiServer() {
   const baseUrl = (process.env.BOT_API_BASE_URL || 'http://127.0.0.1:8081').trim().replace(/\/+$/, '');
   const localMode = (process.env.BOT_API_LOCAL ?? '1') === '1' || process.env.BOT_API_LOCAL === 'true';
   const maxUploadMb = Number(process.env.BOT_API_MAX_UPLOAD_MB || '2000') || 2000;
-  const hasApiCredentials = Boolean(
-    (process.env.TELEGRAM_API_ID || process.env.API_ID) &&
-    (process.env.TELEGRAM_API_HASH || process.env.API_HASH)
-  );
+  const creds = resolveLocalBotApiCredentials();
+  const hasApiCredentials = Boolean(creds.apiId && creds.apiHash);
   const logFilePath = process.env.BOT_API_LOG_FILE || '/opt/tgbotapi/bot-api.log';
 
   let binaryInstalled = false;
@@ -4573,6 +4636,10 @@ async function inspectLocalBotApiServer() {
     localMode,
     maxUploadMb,
     hasApiCredentials,
+    credentialsSource: creds.source,
+    apiId: creds.apiId,
+    hasSavedApiHash: creds.hasSavedApiHash,
+    apiHashMasked: maskApiHash(creds.apiHash),
     binaryInstalled,
     binaryPath,
     binaryVersion,
@@ -4594,6 +4661,40 @@ app.get('/api/telegram-bot/local-api/status', async (req: Request, res: Response
     res.json(status);
   } catch (err: any) {
     res.status(500).json({ error: 'خطا در بررسی وضعیت سرور Bot API: ' + err.message });
+  }
+});
+
+app.post('/api/telegram-bot/local-api/config', async (req: Request, res: Response) => {
+  try {
+    const rawApiId = typeof req.body?.api_id === 'string' || typeof req.body?.api_id === 'number'
+      ? String(req.body.api_id).trim()
+      : '';
+    const rawApiHash = typeof req.body?.api_hash === 'string'
+      ? req.body.api_hash.trim()
+      : '';
+
+    const currentSaved = loadLocalBotApiConfig();
+    const apiId = rawApiId;
+    const apiHash = rawApiHash || currentSaved.api_hash;
+
+    if (!apiId) {
+      return res.status(400).json({ error: 'لطفاً مقدار API_ID را وارد کنید.' });
+    }
+    if (!/^\d{4,12}$/.test(apiId)) {
+      return res.status(400).json({ error: 'فرمت API_ID نامعتبر است (باید عددی باشد).' });
+    }
+    if (!apiHash) {
+      return res.status(400).json({ error: 'لطفاً مقدار API_HASH را وارد کنید.' });
+    }
+    if (!/^[a-fA-F0-9]{16,64}$/.test(apiHash)) {
+      return res.status(400).json({ error: 'فرمت API_HASH نامعتبر است.' });
+    }
+
+    saveLocalBotApiConfig({ api_id: apiId, api_hash: apiHash });
+    const status = await inspectLocalBotApiServer();
+    return res.json({ success: true, status });
+  } catch (err: any) {
+    res.status(500).json({ error: 'خطا در ذخیره تنظیمات Bot API: ' + err.message });
   }
 });
 
@@ -4761,8 +4862,9 @@ app.post('/api/telegram-bot/local-api/start', async (req: Request, res: Response
       ? req.body.api_hash.trim()
       : '';
 
-    const apiId = bodyApiId || (process.env.TELEGRAM_API_ID || process.env.API_ID || '').trim();
-    const apiHash = bodyApiHash || (process.env.TELEGRAM_API_HASH || process.env.API_HASH || '').trim();
+    const savedCreds = resolveLocalBotApiCredentials();
+    const apiId = bodyApiId || savedCreds.apiId;
+    const apiHash = bodyApiHash || savedCreds.apiHash;
 
     if (!apiId || !apiHash) {
       return res.status(400).json({
@@ -4775,6 +4877,14 @@ app.post('/api/telegram-bot/local-api/start', async (req: Request, res: Response
     }
     if (!/^[a-fA-F0-9]{16,64}$/.test(apiHash)) {
       return res.status(400).json({ error: 'فرمت API_HASH نامعتبر است.' });
+    }
+
+    if (bodyApiId || bodyApiHash) {
+      try {
+        saveLocalBotApiConfig({ api_id: apiId, api_hash: apiHash });
+      } catch (saveErr: any) {
+        console.warn('[BotAPI] Failed to persist credentials:', saveErr?.message || saveErr);
+      }
     }
 
     const status = await startLocalBotApiProcess(apiId, apiHash, preStatus.binaryPath);
@@ -7966,15 +8076,14 @@ async function ensurePrerequisitesOnBoot() {
       }
     } catch {}
 
-    // Auto-start local Bot API server if binary + env credentials are present and not yet running
+    // Auto-start local Bot API server if binary + saved/env credentials are present and not yet running
     if ((process.env.BOT_API_ENABLED ?? '1') !== '0' && process.env.BOT_API_ENABLED !== 'false') {
-      const envApiId = (process.env.TELEGRAM_API_ID || process.env.API_ID || '').trim();
-      const envApiHash = (process.env.TELEGRAM_API_HASH || process.env.API_HASH || '').trim();
-      if (/^\d{4,12}$/.test(envApiId) && /^[a-fA-F0-9]{16,64}$/.test(envApiHash)) {
+      const creds = resolveLocalBotApiCredentials();
+      if (/^\d{4,12}$/.test(creds.apiId) && /^[a-fA-F0-9]{16,64}$/.test(creds.apiHash)) {
         const current = await inspectLocalBotApiServer();
         if (current.binaryInstalled && current.binaryPath && !current.processRunning && !current.httpReachable) {
           console.log('[BotAPI] Auto-starting local telegram-bot-api server...');
-          await startLocalBotApiProcess(envApiId, envApiHash, current.binaryPath);
+          await startLocalBotApiProcess(creds.apiId, creds.apiHash, current.binaryPath);
         }
       }
     }

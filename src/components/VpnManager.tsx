@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { AnimatePresence } from 'motion/react';
 import { Globe, Power, RefreshCw, RotateCw, Plus, Trash2, Check, AlertCircle, Zap, ShieldCheck, MapPin, Server, Activity, ArrowUpRight, Copy, CheckCircle2, RotateCcw, X, Terminal, ChevronDown, ChevronUp, ScrollText, Download, Play, Pause, Search, Video, Menu, Upload, FileCode, MoreVertical } from 'lucide-react';
 import { Language } from '../types';
 import { DeleteConfirmModal } from './DeleteConfirmModal';
@@ -1479,9 +1480,9 @@ export const VpnManager: React.FC<VpnManagerProps> = ({ token, lang, isActive = 
       )}
 
       {/* ULTRA COMPACT TOP HEADER BANNER (MATCHING INSTAGRAM & YOUTUBE STYLE) */}
-      <div className="p-2 sm:p-2.5 rounded-xl border border-neutral-200 dark:border-white/10 bg-white dark:bg-[#121214] shadow-sm">
+      <div className="relative z-20 p-2 sm:p-2.5 rounded-2xl ios-glass-card">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 flex-1 min-w-0 overflow-hidden">
             <div className={`p-1.5 rounded-lg shrink-0 ${
               status.running
                 ? 'bg-emerald-500/10 text-emerald-500'
@@ -1505,7 +1506,11 @@ export const VpnManager: React.FC<VpnManagerProps> = ({ token, lang, isActive = 
                   <span>{status.running ? (isFa ? 'VPN آنلاین' : 'VPN Online') : (isFa ? 'خاموش' : 'Offline')}</span>
                 </span>
                 {status.activeName && (
-                  <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 font-mono text-[9px] font-bold shrink-0 max-w-[110px] sm:max-w-none truncate">
+                  <span
+                    dir="ltr"
+                    title={status.activeName}
+                    className="inline-block min-w-0 max-w-[110px] sm:max-w-[220px] md:max-w-[260px] px-1.5 py-0.5 rounded bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 font-mono text-[9px] font-bold truncate align-middle"
+                  >
                     {status.activeName}
                   </span>
                 )}
@@ -1588,7 +1593,7 @@ export const VpnManager: React.FC<VpnManagerProps> = ({ token, lang, isActive = 
                     className="fixed inset-0 z-40"
                     onClick={() => setShowMenuDropdown(false)}
                   />
-                  <div className={`absolute z-50 mt-1.5 w-56 sm:w-60 min-w-[220px] sm:min-w-[240px] bg-white dark:bg-[#18181b] border border-neutral-200 dark:border-white/10 rounded-xl shadow-xl py-1.5 text-xs ${
+                  <div className={`absolute z-50 mt-1.5 w-56 sm:w-60 min-w-[220px] sm:min-w-[240px] ios-glass-sheet rounded-2xl py-1.5 text-xs ${
                     isFa ? 'left-0' : 'right-0'
                   }`}>
                     {/* Add Config */}
@@ -1746,7 +1751,7 @@ export const VpnManager: React.FC<VpnManagerProps> = ({ token, lang, isActive = 
       {/* Live IP & Location Checker Grid */}
       <div className="grid grid-cols-2 gap-2 sm:gap-4">
         {/* Direct IP */}
-        <div className="bg-white dark:bg-[#121214] border border-neutral-200 dark:border-white/10 rounded-xl sm:rounded-2xl p-2.5 sm:p-5 shadow-sm space-y-1.5 sm:space-y-3 min-w-0">
+        <div className="ios-glass-card ios-specular rounded-[22px] p-2.5 sm:p-5 space-y-1.5 sm:space-y-3 min-w-0">
           <div className="flex items-center justify-between gap-1 min-w-0">
             <div className="flex items-center gap-1 text-[10px] sm:text-xs font-bold uppercase tracking-wider text-neutral-500 dark:text-neutral-400 min-w-0 flex-1">
               <MapPin className="h-3 w-3 sm:h-4 sm:w-4 text-amber-500 shrink-0" />
@@ -1780,7 +1785,7 @@ export const VpnManager: React.FC<VpnManagerProps> = ({ token, lang, isActive = 
         </div>
 
         {/* VPN Proxied IP */}
-        <div className="bg-white dark:bg-[#121214] border border-neutral-200 dark:border-white/10 rounded-xl sm:rounded-2xl p-2.5 sm:p-5 shadow-sm space-y-1.5 sm:space-y-3 min-w-0">
+        <div className="ios-glass-card ios-specular rounded-[22px] p-2.5 sm:p-5 space-y-1.5 sm:space-y-3 min-w-0">
           <div className="flex items-center justify-between gap-1 min-w-0">
             <div className="flex items-center gap-1 text-[10px] sm:text-xs font-bold uppercase tracking-wider text-neutral-500 dark:text-neutral-400 min-w-0 flex-1">
               <ShieldCheck className="h-3 w-3 sm:h-4 sm:w-4 text-emerald-500 shrink-0" />
@@ -1836,8 +1841,8 @@ export const VpnManager: React.FC<VpnManagerProps> = ({ token, lang, isActive = 
 
 
       {/* Configs List Header & Controls */}
-      <div className="bg-white dark:bg-[#121214] border border-neutral-200 dark:border-white/10 rounded-xl sm:rounded-2xl p-3.5 sm:p-6 shadow-sm space-y-4 sm:space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+      <div className="ios-glass-card rounded-[24px] p-3.5 sm:p-6 flex flex-col gap-4 sm:gap-5 max-h-[72vh] md:max-h-[660px]">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 shrink-0">
           <div>
             <h3 className="text-sm sm:text-lg font-bold text-neutral-900 dark:text-white flex items-center gap-2">
               <Server className="h-4 w-4 sm:h-5 sm:w-5 text-indigo-500" />
@@ -1957,10 +1962,10 @@ export const VpnManager: React.FC<VpnManagerProps> = ({ token, lang, isActive = 
             </button>
           </div>
         ) : (
-          <div className="space-y-2.5 sm:space-y-3">
+          <div className="flex flex-col flex-1 min-h-0 gap-2.5 sm:gap-3">
             {/* Bulk Toolbar */}
             {selectedIndices.length > 0 && (
-              <div className="flex flex-wrap items-center justify-between gap-2.5 bg-neutral-100 dark:bg-white/5 p-2.5 sm:p-3 rounded-lg sm:rounded-xl border border-neutral-200 dark:border-white/10 text-[11px] sm:text-xs font-medium">
+              <div className="flex flex-wrap items-center justify-between gap-2.5 bg-neutral-100 dark:bg-white/5 p-2.5 sm:p-3 rounded-lg sm:rounded-xl border border-neutral-200 dark:border-white/10 text-[11px] sm:text-xs font-medium shrink-0">
                 <div className="flex items-center gap-3 flex-wrap">
                   <label className="flex items-center gap-1.5 sm:gap-2 cursor-pointer text-neutral-700 dark:text-neutral-300 select-none">
                     <input
@@ -2040,6 +2045,7 @@ export const VpnManager: React.FC<VpnManagerProps> = ({ token, lang, isActive = 
               </div>
             )}
 
+            <div className="flex-1 min-h-0 overflow-y-scroll overflow-x-hidden space-y-2.5 sm:space-y-3 pe-2 pb-16 overscroll-contain scrollbar-thin">
             {configs.map((cfg) => {
               const isCurrentActive = status.activeIndex === cfg.index;
               const isSelected = selectedIndices.includes(cfg.index);
@@ -2121,10 +2127,10 @@ export const VpnManager: React.FC<VpnManagerProps> = ({ token, lang, isActive = 
                     }}
                     className={`p-2.5 sm:p-3 transition-all duration-150 flex items-center justify-between gap-3 relative z-10 select-none rounded-lg sm:rounded-xl cursor-pointer active:scale-[0.99] active:brightness-95 ${
                       isSelected
-                        ? 'bg-indigo-50 dark:bg-[#1a1b26] ring-2 ring-indigo-500/50 shadow-xs'
+                        ? 'bg-[#e6ecd4]/85 dark:bg-[#232b18]/82 ring-2 ring-[#7a9246]/55 shadow-xs'
                         : isCurrentActive
-                        ? 'bg-indigo-50/95 dark:bg-[#181926] border border-indigo-500/40 shadow-xs'
-                        : 'bg-white dark:bg-[#121214] border-b border-neutral-100 dark:border-white/5 hover:bg-neutral-50 dark:hover:bg-[#161619]'
+                        ? 'bg-[#e8eed8]/82 dark:bg-[#1e2615]/78 border border-[#7a9246]/45 shadow-xs'
+                        : 'bg-white/74 dark:bg-[#131810]/82 border-b border-neutral-200/70 dark:border-[#9eb072]/12 hover:bg-white/88 dark:hover:bg-[#1a2115]/88'
                     }`}
                   >
                     <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
@@ -2246,7 +2252,7 @@ export const VpnManager: React.FC<VpnManagerProps> = ({ token, lang, isActive = 
                               setOpenActionRowIndex(null);
                             }}
                           />
-                          <div className={`absolute z-50 mt-1 w-44 bg-white dark:bg-[#18181b] border border-neutral-200 dark:border-white/10 rounded-lg shadow-xl py-1 text-xs ${
+                          <div className={`absolute z-50 mt-1 w-44 ios-glass-sheet rounded-2xl py-1 text-xs ${
                             isFa ? 'left-0 right-auto' : 'right-0 left-auto'
                           }`}>
                             {/* Activate / Select */}
@@ -2330,6 +2336,7 @@ export const VpnManager: React.FC<VpnManagerProps> = ({ token, lang, isActive = 
                 </div>
               );
             })}
+            </div>
           </div>
         )}
       </div>
@@ -2339,7 +2346,7 @@ export const VpnManager: React.FC<VpnManagerProps> = ({ token, lang, isActive = 
       {/* Modal Add Config */}
       {showAddModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm">
-          <div className="bg-white dark:bg-[#121214] border border-neutral-200 dark:border-white/10 rounded-xl sm:rounded-2xl max-w-xl w-full p-4 sm:p-6 shadow-2xl space-y-3 sm:space-y-4 max-h-[92vh] overflow-y-auto">
+          <div className="ios-glass-sheet ios-specular rounded-[26px] max-w-xl w-full p-4 sm:p-6 space-y-3 sm:space-y-4 max-h-[92vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-neutral-200 dark:border-white/10 pb-3 sm:pb-4">
               <div className="flex items-center gap-2.5">
                 <div className="p-1.5 rounded-lg bg-indigo-500/10 text-indigo-500 border border-indigo-500/20">
@@ -2503,7 +2510,7 @@ export const VpnManager: React.FC<VpnManagerProps> = ({ token, lang, isActive = 
       {/* YouTube Test Modal Dialog */}
       {showYoutubeTestModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs">
-          <div className="bg-white dark:bg-[#18181b] border border-neutral-200 dark:border-white/10 rounded-2xl w-full max-w-md shadow-2xl p-4 sm:p-5 space-y-4">
+          <div className="ios-glass-sheet ios-specular rounded-[26px] w-full max-w-md p-4 sm:p-5 space-y-4">
             <div className="flex items-center justify-between border-b border-neutral-200 dark:border-white/10 pb-3">
               <div className="flex items-center gap-2.5">
                 <div className="p-2 rounded-xl bg-red-500/10 text-red-500 border border-red-500/20">
@@ -2653,7 +2660,7 @@ export const VpnManager: React.FC<VpnManagerProps> = ({ token, lang, isActive = 
       {/* Logs Popup Modal Dialog */}
       {showLogsModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/70 backdrop-blur-xs">
-          <div className="bg-white dark:bg-[#121214] border border-neutral-200 dark:border-white/10 rounded-2xl w-full max-w-4xl max-h-[92vh] sm:max-h-[88vh] shadow-2xl flex flex-col overflow-hidden">
+          <div className="ios-glass-thick rounded-[26px] w-full max-w-4xl max-h-[92vh] sm:max-h-[88vh] flex flex-col overflow-hidden">
             {/* Modal Header */}
             <div className="flex items-center justify-between p-3.5 sm:p-5 border-b border-neutral-200 dark:border-white/10 shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
@@ -2903,16 +2910,18 @@ export const VpnManager: React.FC<VpnManagerProps> = ({ token, lang, isActive = 
       />
 
       {/* Undo Toast Notification */}
-      {undoToast && (
-        <UndoToast
-          key={undoToast.id}
-          id={undoToast.id}
-          message={undoToast.message}
-          lang={lang}
-          onUndo={() => handleRestoreVpnFromUndo(undoToast.trashId)}
-          onClose={() => setUndoToast(null)}
-        />
-      )}
+      <AnimatePresence>
+        {undoToast && (
+          <UndoToast
+            key={undoToast.id}
+            id={undoToast.id}
+            message={undoToast.message}
+            lang={lang}
+            onUndo={() => handleRestoreVpnFromUndo(undoToast.trashId)}
+            onClose={() => setUndoToast(null)}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 };

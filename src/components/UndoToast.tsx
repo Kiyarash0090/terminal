@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { motion } from 'motion/react';
 import { RotateCcw, X, Trash2, CheckCircle2, Loader2 } from 'lucide-react';
 import { Language } from '../types';
 
@@ -65,14 +66,22 @@ export const UndoToast: React.FC<UndoToastProps> = ({
   };
 
   return (
-    <div className="fixed bottom-5 left-4 right-4 sm:left-auto sm:right-6 sm:max-w-md z-[120] animate-fadeIn transition-all transform">
-      <div className="bg-neutral-900/95 dark:bg-neutral-900/95 border border-neutral-700/80 text-white rounded-2xl shadow-2xl overflow-hidden backdrop-blur-md">
-        {/* Animated Progress Bar */}
+    <motion.div
+      initial={{ opacity: 0, y: 24, scale: 0.95 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      exit={{ opacity: 0, y: 16, scale: 0.95 }}
+      transition={{ type: 'spring', stiffness: 420, damping: 30 }}
+      className="fixed bottom-5 left-4 right-4 sm:left-auto sm:right-6 sm:max-w-md z-[120]"
+    >
+      <div className="ios-glass-sheet ios-specular text-neutral-900 dark:text-white rounded-[22px] overflow-hidden">
+        {/* Animated Progress Bar (GPU-composited scaleX) */}
         {!isDone && (
           <div className="h-1 bg-neutral-800 w-full overflow-hidden">
-            <div
-              className="h-full bg-gradient-to-r from-amber-500 via-rose-500 to-amber-400 transition-all duration-75 ease-linear"
-              style={{ width: `${progress}%` }}
+            <motion.div
+              className="h-full w-full origin-left bg-gradient-to-r from-amber-500 via-rose-500 to-amber-400"
+              initial={false}
+              animate={{ scaleX: progress / 100 }}
+              transition={{ duration: 0.08, ease: 'linear' }}
             />
           </div>
         )}
@@ -80,12 +89,18 @@ export const UndoToast: React.FC<UndoToastProps> = ({
         <div className="p-3.5 sm:p-4 flex items-center justify-between gap-3">
           {/* Status Icon & Message */}
           <div className="flex items-center gap-3 min-w-0">
-            <div className={`p-2 rounded-xl shrink-0 ${isDone ? 'bg-emerald-500/20 text-emerald-400' : 'bg-rose-500/20 text-rose-400'}`}>
+            <motion.div
+              key={isDone ? 'done' : 'pending'}
+              initial={{ scale: 0.75, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              transition={{ type: 'spring', stiffness: 450, damping: 24 }}
+              className={`p-2 rounded-xl shrink-0 ${isDone ? 'bg-emerald-500/20 text-emerald-400' : 'bg-rose-500/20 text-rose-400'}`}
+            >
               {isDone ? <CheckCircle2 className="h-5 w-5" /> : <Trash2 className="h-5 w-5" />}
-            </div>
+            </motion.div>
 
             <div className="min-w-0">
-              <p className="text-xs sm:text-sm font-semibold text-neutral-100 truncate">
+              <p className="text-xs sm:text-sm font-semibold text-neutral-900 dark:text-neutral-100 truncate">
                 {isDone ? (isFa ? 'با موفقیت بازگردانی شد' : 'Restored successfully') : message}
               </p>
               {subMessage && !isDone && (
@@ -131,6 +146,6 @@ export const UndoToast: React.FC<UndoToastProps> = ({
           </div>
         </div>
       </div>
-    </div>
+    </motion.div>
   );
 };

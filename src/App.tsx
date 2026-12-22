@@ -1,8 +1,10 @@
 import React, { useState, useEffect, lazy, Suspense } from 'react';
+import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import { AuthState, Language, ThemeMode, User } from './types';
 import { Navbar } from './components/Navbar';
 import { Sidebar, ActiveTab } from './components/Sidebar';
 import { FooterResourceMonitor } from './components/FooterResourceMonitor';
+import { IOSWallpaperBackdrop } from './components/IOSGlass';
 import { useAppActiveState } from './hooks/useAppActiveState';
 
 // Resilient lazy load with auto-retry on dynamic chunk update
@@ -112,9 +114,10 @@ export default function App() {
     localStorage.setItem('serverdash_lang', lang);
   }, [lang]);
 
-  // Apply dark/light class to root document
+  // Apply dark/light class and data-theme to root document
   useEffect(() => {
     localStorage.setItem('serverdash_theme', theme);
+    document.documentElement.setAttribute('data-theme', theme);
     if (theme === 'dark') {
       document.documentElement.classList.add('dark');
     } else {
@@ -174,82 +177,126 @@ export default function App() {
   // Full-page login when not authenticated
   if (!auth.isAuthenticated) {
     return (
-      <div
-        className="min-h-screen bg-neutral-100 dark:bg-[#0A0A0B] text-neutral-900 dark:text-gray-200 font-sans transition-colors duration-200"
-        dir={lang === 'fa' ? 'rtl' : 'ltr'}
-      >
-        <Suspense fallback={<div className="flex items-center justify-center h-screen"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500"></div></div>}>
-          <LoginModal lang={lang} onLoginSuccess={handleLoginSuccess} />
-        </Suspense>
-      </div>
+      <MotionConfig reducedMotion="user">
+        <div
+          className="relative isolate min-h-screen text-neutral-900 dark:text-gray-100 font-sans transition-colors duration-300"
+          dir={lang === 'fa' ? 'rtl' : 'ltr'}
+        >
+          <IOSWallpaperBackdrop />
+          <Suspense fallback={<div className="flex items-center justify-center h-screen"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-sky-500"></div></div>}>
+            <LoginModal lang={lang} onLoginSuccess={handleLoginSuccess} />
+          </Suspense>
+        </div>
+      </MotionConfig>
     );
   }
 
+  const isDownloaderActive = activeTab === 'downloader' || activeTab === 'youtube' || activeTab === 'instagram';
+  const paneTransition = { duration: 0.28, ease: [0.32, 0.72, 0, 1] as const };
+
   return (
-    <div
-      className="min-h-screen flex flex-col bg-neutral-100 dark:bg-[#0A0A0B] text-neutral-900 dark:text-gray-200 font-sans transition-colors duration-200"
-      dir={lang === 'fa' ? 'rtl' : 'ltr'}
-    >
-      <Suspense fallback={<div className="flex items-center justify-center h-screen"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500"></div></div>}>
-        {/* Top Navbar */}
-        <Navbar
-          user={auth.user}
-          token={auth.token}
-          lang={lang}
-          theme={theme}
-          onToggleLang={toggleLang}
-          onToggleTheme={toggleTheme}
-          onOpenSecurity={() => setIsSecurityOpen(true)}
-          onOpenDocumentation={() => setIsDocOpen(true)}
-          onOpenTelegramBot={() => setIsTelegramBotOpen(true)}
-          onLogout={handleLogout}
-        />
+    <MotionConfig reducedMotion="user">
+      <div
+        className="relative isolate min-h-screen flex flex-col text-neutral-900 dark:text-gray-100 font-sans transition-colors duration-300"
+        dir={lang === 'fa' ? 'rtl' : 'ltr'}
+      >
+        <IOSWallpaperBackdrop />
+        <Suspense fallback={<div className="flex items-center justify-center h-screen"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-sky-500"></div></div>}>
+          {/* Top Navbar */}
+          <Navbar
+            user={auth.user}
+            token={auth.token}
+            lang={lang}
+            theme={theme}
+            onToggleLang={toggleLang}
+            onToggleTheme={toggleTheme}
+            onOpenSecurity={() => setIsSecurityOpen(true)}
+            onOpenDocumentation={() => setIsDocOpen(true)}
+            onOpenTelegramBot={() => setIsTelegramBotOpen(true)}
+            onLogout={handleLogout}
+          />
 
-        {/* Eco / Standby Active Banner (When tab is idle or hidden) */}
-        {isSleeping && (
-          <div className="bg-emerald-500/10 dark:bg-emerald-950/40 border-b border-emerald-500/20 px-3 py-1.5 text-xs text-emerald-800 dark:text-emerald-300 flex items-center justify-between backdrop-blur-sm z-30 transition-all">
-            <div className="flex items-center gap-2 overflow-hidden">
-              <span className="text-sm shrink-0">💤</span>
-              <span className="truncate">
-                {lang === 'fa'
-                  ? 'حالت خواب سبک فعال است (تمام درخواست‌های پس‌زمینه متوقف شدند تا مصرف CPU به صفر برسد). اسکریپت‌های در حال اجرای شما بدون توقف در سرور ادامه دارند.'
-                  : 'Light Standby active (all background polling paused to reach 0% idle CPU). Your running server scripts continue uninterrupted.'}
-              </span>
-            </div>
-            <button
-              onClick={wakeUp}
-              className="px-2.5 py-0.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-[11px] shrink-0 transition cursor-pointer shadow-xs active:scale-95"
-            >
-              {lang === 'fa' ? 'بیدار کردن برنامه' : 'Wake Up'}
-            </button>
+          {/* Eco / Standby Active Banner (When tab is idle or hidden) */}
+          <AnimatePresence>
+            {isSleeping && (
+              <motion.div
+                key="eco-banner"
+                initial={{ opacity: 0, y: -12 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -12 }}
+                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                className="bg-emerald-500/10 dark:bg-emerald-950/40 border-b border-emerald-500/20 px-3 py-1.5 text-xs text-emerald-800 dark:text-emerald-300 flex items-center justify-between backdrop-blur-sm z-30"
+              >
+                <div className="flex items-center gap-2 overflow-hidden">
+                  <span className="text-sm shrink-0">💤</span>
+                  <span className="truncate">
+                    {lang === 'fa'
+                      ? 'حالت خواب سبک فعال است (تمام درخواست‌های پس‌زمینه متوقف شدند تا مصرف CPU به صفر برسد). اسکریپت‌های در حال اجرای شما بدون توقف در سرور ادامه دارند.'
+                      : 'Light Standby active (all background polling paused to reach 0% idle CPU). Your running server scripts continue uninterrupted.'}
+                  </span>
+                </div>
+                <motion.button
+                  whileHover={{ scale: 1.03 }}
+                  whileTap={{ scale: 0.95 }}
+                  onClick={wakeUp}
+                  className="px-2.5 py-0.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-[11px] shrink-0 transition cursor-pointer shadow-xs"
+                >
+                  {lang === 'fa' ? 'بیدار کردن برنامه' : 'Wake Up'}
+                </motion.button>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Main Layout Area */}
+          <div className="flex-1 flex flex-col md:flex-row min-h-[calc(100vh-5.5rem)] sm:min-h-[calc(100vh-6rem)] md:min-h-[calc(100vh-6.5rem)]">
+            {/* Sidebar */}
+            <Sidebar activeTab={activeTab} onTabChange={setActiveTab} lang={lang} />
+
+            {/* Content Pane */}
+            <main className="flex-1 p-3 sm:p-4 md:p-6 overflow-y-auto">
+              <motion.div
+                initial={false}
+                animate={isDownloaderActive ? { opacity: 1, y: 0 } : { opacity: 0, y: 8 }}
+                transition={paneTransition}
+                className={isDownloaderActive ? '' : 'hidden'}
+              >
+                <DownloaderManager token={auth.token} lang={lang} isActive={isDownloaderActive} />
+              </motion.div>
+              <motion.div
+                initial={false}
+                animate={activeTab === 'terminal' ? { opacity: 1, y: 0 } : { opacity: 0, y: 8 }}
+                transition={paneTransition}
+                className={activeTab === 'terminal' ? '' : 'hidden'}
+              >
+                <TerminalView token={auth.token} lang={lang} />
+              </motion.div>
+              <motion.div
+                initial={false}
+                animate={activeTab === 'fileManager' ? { opacity: 1, y: 0 } : { opacity: 0, y: 8 }}
+                transition={paneTransition}
+                className={activeTab === 'fileManager' ? '' : 'hidden'}
+              >
+                <FileManager token={auth.token} lang={lang} />
+              </motion.div>
+              <motion.div
+                initial={false}
+                animate={activeTab === 'processManager' ? { opacity: 1, y: 0 } : { opacity: 0, y: 8 }}
+                transition={paneTransition}
+                className={activeTab === 'processManager' ? '' : 'hidden'}
+              >
+                <ProcessManager token={auth.token} lang={lang} isActive={activeTab === 'processManager'} />
+              </motion.div>
+
+              <motion.div
+                initial={false}
+                animate={activeTab === 'vpnManager' ? { opacity: 1, y: 0 } : { opacity: 0, y: 8 }}
+                transition={paneTransition}
+                className={activeTab === 'vpnManager' ? '' : 'hidden'}
+              >
+                <VpnManager token={auth.token} lang={lang} isActive={activeTab === 'vpnManager'} />
+              </motion.div>
+            </main>
           </div>
-        )}
-
-        {/* Main Layout Area */}
-        <div className="flex-1 flex flex-col md:flex-row min-h-[calc(100vh-5.5rem)] sm:min-h-[calc(100vh-6rem)] md:min-h-[calc(100vh-6.5rem)]">
-          {/* Sidebar */}
-          <Sidebar activeTab={activeTab} onTabChange={setActiveTab} lang={lang} />
-
-          {/* Content Pane */}
-          <main className="flex-1 p-3 sm:p-4 md:p-6 overflow-y-auto">
-            <div className={activeTab === 'downloader' || activeTab === 'youtube' || activeTab === 'instagram' ? '' : 'hidden'}>
-              <DownloaderManager token={auth.token} lang={lang} isActive={activeTab === 'downloader' || activeTab === 'youtube' || activeTab === 'instagram'} />
-            </div>
-            <div className={activeTab === 'terminal' ? '' : 'hidden'}>
-              <TerminalView token={auth.token} lang={lang} />
-            </div>
-            <div className={activeTab === 'fileManager' ? '' : 'hidden'}>
-              <FileManager token={auth.token} lang={lang} />
-            </div>
-            <div className={activeTab === 'processManager' ? '' : 'hidden'}>
-              <ProcessManager token={auth.token} lang={lang} isActive={activeTab === 'processManager'} />
-            </div>
-
-            <div className={activeTab === 'vpnManager' ? '' : 'hidden'}>
-              <VpnManager token={auth.token} lang={lang} isActive={activeTab === 'vpnManager'} />
-            </div>
-          </main>
-        </div>
 
         {/* Minimal Footer Resource Monitor (پایش منابع سرور) */}
         <FooterResourceMonitor token={auth.token} lang={lang} />
@@ -277,7 +324,8 @@ export default function App() {
           lang={lang}
           onCredentialsUpdated={handleCredentialsUpdated}
         />
-      </Suspense>
-    </div>
+        </Suspense>
+      </div>
+    </MotionConfig>
   );
 }

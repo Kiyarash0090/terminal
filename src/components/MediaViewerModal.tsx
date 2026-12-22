@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   X,
   Play,
@@ -154,11 +155,10 @@ export const MediaViewerModal: React.FC<MediaViewerModalProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, mediaItems, currentIndex, isPlaying, mediaType, lang]);
 
-  if (!isOpen || !currentPath) return null;
-
-  const streamUrl = `/api/files/stream?path=${encodeURIComponent(currentPath)}&token=${encodeURIComponent(token || '')}`;
-  const downloadUrl = `/api/files/download?path=${encodeURIComponent(currentPath)}&token=${encodeURIComponent(token || '')}`;
-  const fileName = currentItem ? currentItem.name : currentPath.split('/').pop() || 'media';
+  const safePath = currentPath || '';
+  const streamUrl = `/api/files/stream?path=${encodeURIComponent(safePath)}&token=${encodeURIComponent(token || '')}`;
+  const downloadUrl = `/api/files/download?path=${encodeURIComponent(safePath)}&token=${encodeURIComponent(token || '')}`;
+  const fileName = currentItem ? currentItem.name : safePath.split('/').pop() || 'media';
 
   const handlePrev = () => {
     if (mediaItems.length === 0) return;
@@ -224,7 +224,16 @@ export const MediaViewerModal: React.FC<MediaViewerModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex flex-col justify-between p-2 sm:p-4 select-none animate-fadeIn">
+    <AnimatePresence>
+      {isOpen && currentPath && (
+        <motion.div
+          key="media-viewer-backdrop"
+          initial={{ opacity: 0, scale: 0.98 }}
+          animate={{ opacity: 1, scale: 1 }}
+          exit={{ opacity: 0, scale: 0.98 }}
+          transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex flex-col justify-between p-2 sm:p-4 select-none"
+        >
       
       {/* Top Header Controls Bar */}
       <div className="flex items-center justify-between gap-2 p-2 sm:p-3 rounded-2xl bg-neutral-900/80 border border-white/10 text-white shadow-xl backdrop-blur-xl z-20 shrink-0">
@@ -585,6 +594,8 @@ export const MediaViewerModal: React.FC<MediaViewerModalProps> = ({
           {lang === 'fa' ? 'راهنما: از کلیدهای کیبورد ← و → برای جابجایی بین فایل‌های رسانه‌ای استفاده کنید' : 'Tip: Use ← and → keys to switch between media files'}
         </div>
       </div>
-    </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 };

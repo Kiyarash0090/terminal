@@ -562,7 +562,7 @@ export const YouTubeManager: React.FC<YouTubeManagerProps> = ({ lang, token: pro
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-10">
       {/* ULTRA COMPACT TOP HEADER BANNER (MATCHING INSTAGRAM TAB STYLE) */}
-      <div className="p-2 sm:p-2.5 rounded-xl border border-neutral-200 dark:border-white/10 bg-white dark:bg-[#121214] shadow-sm">
+      <div className="p-2 sm:p-2.5 rounded-2xl ios-glass-card">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
             <div className="p-1.5 rounded-lg bg-rose-500/10 text-rose-500 shrink-0">
@@ -655,7 +655,7 @@ export const YouTubeManager: React.FC<YouTubeManagerProps> = ({ lang, token: pro
       </div>
 
       {/* MAIN UNIFIED PANEL: 3 SEGMENTED TABS (MATCHING INSTAGRAM HUB STYLE) */}
-      <div className="p-4 sm:p-5 rounded-2xl border border-neutral-200 dark:border-white/10 bg-white dark:bg-[#121214] shadow-sm space-y-4">
+      <div className="p-4 sm:p-5 rounded-[24px] ios-glass-card space-y-4">
         {/* Panel Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-neutral-200 dark:border-white/10">
           <div>
@@ -717,13 +717,13 @@ export const YouTubeManager: React.FC<YouTubeManagerProps> = ({ lang, token: pro
         </div>
 
         {/* 3 Main Tabs Segmented Selector */}
-        <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-neutral-100 dark:bg-white/5 border border-neutral-200 dark:border-white/10">
+        <div className="grid grid-cols-3 gap-1 p-1 rounded-2xl ios-glass-inset">
           <button
             type="button"
             onClick={() => setMainTab('downloader')}
-            className={`py-1.5 sm:py-2 px-1.5 sm:px-3 rounded-lg text-[10px] sm:text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1 sm:gap-1.5 ${
+            className={`py-1.5 sm:py-2 px-1.5 sm:px-3 rounded-xl text-[10px] sm:text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1 sm:gap-1.5 ${
               mainTab === 'downloader'
-                ? 'bg-white dark:bg-neutral-800 text-rose-600 dark:text-rose-400 shadow-sm'
+                ? 'ios-glass-pill text-rose-600 dark:text-rose-400'
                 : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
             }`}
           >
@@ -734,9 +734,9 @@ export const YouTubeManager: React.FC<YouTubeManagerProps> = ({ lang, token: pro
           <button
             type="button"
             onClick={() => setMainTab('saved')}
-            className={`py-1.5 sm:py-2 px-1.5 sm:px-3 rounded-lg text-[10px] sm:text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1 sm:gap-1.5 ${
+            className={`py-1.5 sm:py-2 px-1.5 sm:px-3 rounded-xl text-[10px] sm:text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1 sm:gap-1.5 ${
               mainTab === 'saved'
-                ? 'bg-white dark:bg-neutral-800 text-rose-600 dark:text-rose-400 shadow-sm'
+                ? 'ios-glass-pill text-rose-600 dark:text-rose-400'
                 : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
             }`}
           >
@@ -754,9 +754,9 @@ export const YouTubeManager: React.FC<YouTubeManagerProps> = ({ lang, token: pro
           <button
             type="button"
             onClick={() => setMainTab('settings')}
-            className={`py-1.5 sm:py-2 px-1.5 sm:px-3 rounded-lg text-[10px] sm:text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1 sm:gap-1.5 ${
+            className={`py-1.5 sm:py-2 px-1.5 sm:px-3 rounded-xl text-[10px] sm:text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1 sm:gap-1.5 ${
               mainTab === 'settings'
-                ? 'bg-white dark:bg-neutral-800 text-rose-600 dark:text-rose-400 shadow-sm'
+                ? 'ios-glass-pill text-rose-600 dark:text-rose-400'
                 : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
             }`}
           >
@@ -771,7 +771,7 @@ export const YouTubeManager: React.FC<YouTubeManagerProps> = ({ lang, token: pro
           <div className="space-y-4 pt-1">
 
         {/* Library Engine Selector (yt-dlp vs pytubefix - SIDE BY SIDE / روبروی هم) */}
-        <div className="p-2 sm:p-3 rounded-xl bg-neutral-50 dark:bg-white/[0.02] border border-neutral-200 dark:border-white/5 space-y-1.5 sm:space-y-2">
+        <div className="p-2 sm:p-3 rounded-2xl ios-glass-inset space-y-1.5 sm:space-y-2">
           <div className="flex items-center justify-between gap-1">
             <span className="text-[10px] sm:text-xs font-bold text-neutral-800 dark:text-neutral-200 flex items-center gap-1">
               <Layers className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-rose-500" />
@@ -930,7 +930,7 @@ export const YouTubeManager: React.FC<YouTubeManagerProps> = ({ lang, token: pro
         {videoDetails && (
           <div className="space-y-6 pt-2">
             {/* Video Hero Card */}
-            <div className="p-4 sm:p-5 rounded-2xl bg-neutral-50 dark:bg-white/[0.02] border border-neutral-200 dark:border-white/5 flex flex-col md:flex-row gap-5 items-start">
+            <div className="p-4 sm:p-5 rounded-[22px] ios-glass-inset flex flex-col md:flex-row gap-5 items-start">
               {/* Thumbnail Container */}
               <div className="relative w-full md:w-80 shrink-0 aspect-video rounded-xl overflow-hidden shadow-lg bg-neutral-900 group">
                 <img 
@@ -1036,7 +1036,7 @@ export const YouTubeManager: React.FC<YouTubeManagerProps> = ({ lang, token: pro
 
                 {/* Description Preview */}
                 {videoDetails.description && (
-                  <div className="text-xs text-neutral-500 dark:text-neutral-400 leading-relaxed bg-white dark:bg-neutral-900/50 p-3 rounded-xl border border-neutral-200/60 dark:border-white/5">
+                  <div className="text-xs text-neutral-600 dark:text-neutral-300 leading-relaxed ios-glass-inset p-3 rounded-xl">
                     <p className={`whitespace-pre-line ${!showFullDescription ? 'line-clamp-2' : ''}`}>
                       {videoDetails.description}
                     </p>

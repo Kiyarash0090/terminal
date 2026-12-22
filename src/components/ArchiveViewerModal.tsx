@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   FileArchive,
   Folder,
@@ -584,17 +585,31 @@ export const ArchiveViewerModal: React.FC<ArchiveViewerModalProps> = ({
     }
   };
 
-  if (!isOpen) return null;
-
   const savedPercent = data && data.totalUncompressedSize > 0
     ? Math.max(0, Math.round(((data.totalUncompressedSize - data.archiveSize) / data.totalUncompressedSize) * 100))
     : 0;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/75 backdrop-blur-md animate-fadeIn">
-      <div 
-        className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-2xl w-full max-w-5xl h-[92vh] sm:h-[88vh] flex flex-col shadow-2xl overflow-hidden relative"
-        dir={lang === 'fa' ? 'rtl' : 'ltr'}
+    <AnimatePresence>
+      {isOpen && (
+        <motion.div
+          key="archive-viewer-backdrop"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.2 }}
+          onClick={onClose}
+          className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/75 backdrop-blur-md"
+        >
+          <motion.div
+            key="archive-viewer-dialog"
+            initial={{ opacity: 0, scale: 0.95, y: 14 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: 8 }}
+            transition={{ type: 'spring', stiffness: 390, damping: 30 }}
+            onClick={(e) => e.stopPropagation()}
+            className="ios-glass-thick rounded-[26px] w-full max-w-5xl h-[92vh] sm:h-[88vh] flex flex-col overflow-hidden relative"
+            dir={lang === 'fa' ? 'rtl' : 'ltr'}
         onDragOver={(e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -1135,7 +1150,7 @@ export const ArchiveViewerModal: React.FC<ArchiveViewerModalProps> = ({
         {renamingEntry && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-fadeIn">
             <div 
-              className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-2xl w-full max-w-md p-5 shadow-2xl space-y-4"
+              className="ios-glass-sheet ios-specular rounded-[26px] w-full max-w-md p-5 space-y-4"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-center justify-between">
@@ -1212,7 +1227,7 @@ export const ArchiveViewerModal: React.FC<ArchiveViewerModalProps> = ({
         {deleteConfirm && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-fadeIn">
             <div 
-              className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-2xl w-full max-w-md p-5 shadow-2xl space-y-4"
+              className="ios-glass-sheet ios-specular rounded-[26px] w-full max-w-md p-5 space-y-4"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-center justify-between">
@@ -1269,7 +1284,9 @@ export const ArchiveViewerModal: React.FC<ArchiveViewerModalProps> = ({
             </div>
           </div>
         )}
-      </div>
-    </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 };

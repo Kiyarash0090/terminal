@@ -1076,7 +1076,7 @@ export const InstagramManager: React.FC<InstagramManagerProps> = ({ lang, token:
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-10">
       {/* ULTRA COMPACT TOP HEADER BANNER */}
-      <div className="p-2 sm:p-2.5 rounded-xl border border-neutral-200 dark:border-white/10 bg-white dark:bg-[#121214] shadow-sm">
+      <div className="p-2 sm:p-2.5 rounded-2xl ios-glass-card">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
             <div className="p-1.5 rounded-lg bg-pink-500/10 text-pink-500 shrink-0">
@@ -1167,7 +1167,7 @@ export const InstagramManager: React.FC<InstagramManagerProps> = ({ lang, token:
       )}
 
       {/* MAIN UNIFIED PANEL: SAVED SESSIONS + LOGIN MODES */}
-      <div className="p-4 sm:p-5 rounded-2xl border border-neutral-200 dark:border-white/10 bg-white dark:bg-[#121214] shadow-sm space-y-4">
+      <div className="p-4 sm:p-5 rounded-[24px] ios-glass-card space-y-4">
         {/* Panel Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-neutral-200 dark:border-white/10">
           <div>
@@ -1843,7 +1843,7 @@ export const InstagramManager: React.FC<InstagramManagerProps> = ({ lang, token:
 
                 {/* 3 Large Stat Pills */}
                 <div className="grid grid-cols-3 gap-2 sm:gap-4 font-mono text-center">
-                  <div className="p-3 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-white/10 shadow-xs">
+                  <div className="p-3 rounded-2xl ios-glass-inset">
                     <span className="text-[10px] text-neutral-500 dark:text-neutral-400 block font-sans">
                       {isFa ? 'تعداد پست‌ها' : 'Posts'}
                     </span>
@@ -1852,7 +1852,7 @@ export const InstagramManager: React.FC<InstagramManagerProps> = ({ lang, token:
                     </span>
                   </div>
 
-                  <div className="p-3 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-white/10 shadow-xs">
+                  <div className="p-3 rounded-2xl ios-glass-inset">
                     <span className="text-[10px] text-neutral-500 dark:text-neutral-400 block font-sans">
                       {isFa ? 'دنبال‌کننده‌ها (Followers)' : 'Followers'}
                     </span>
@@ -1861,7 +1861,7 @@ export const InstagramManager: React.FC<InstagramManagerProps> = ({ lang, token:
                     </span>
                   </div>
 
-                  <div className="p-3 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-white/10 shadow-xs">
+                  <div className="p-3 rounded-2xl ios-glass-inset">
                     <span className="text-[10px] text-neutral-500 dark:text-neutral-400 block font-sans">
                       {isFa ? 'دنبال‌شوندگان (Following)' : 'Following'}
                     </span>
@@ -1961,7 +1961,7 @@ export const InstagramManager: React.FC<InstagramManagerProps> = ({ lang, token:
                       return (
                         <div
                           key={story.id || idx}
-                          className="rounded-xl overflow-hidden bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-white/10 flex flex-col shadow-xs group"
+                          className="rounded-2xl overflow-hidden ios-glass-inset flex flex-col group"
                         >
                           <div className="relative aspect-9/16 bg-black flex items-center justify-center overflow-hidden">
                             <img
@@ -2044,7 +2044,7 @@ export const InstagramManager: React.FC<InstagramManagerProps> = ({ lang, token:
                       <div
                         key={hl.id}
                         onClick={() => handleSelectHighlight(hl)}
-                        className={`p-3 rounded-xl bg-white dark:bg-neutral-900 border transition cursor-pointer flex flex-col items-center text-center space-y-2 shadow-xs group ${
+                        className={`p-3 rounded-2xl ios-glass-inset transition cursor-pointer flex flex-col items-center text-center space-y-2 group ${
                           activeHighlight?.id === hl.id
                             ? 'border-pink-500 ring-2 ring-pink-500/30'
                             : 'border-neutral-200 dark:border-white/10 hover:border-pink-500/50'
@@ -2072,7 +2072,7 @@ export const InstagramManager: React.FC<InstagramManagerProps> = ({ lang, token:
 
                 {/* Selected Highlight Items Modal / Drawer */}
                 {activeHighlight && (
-                  <div className="p-4 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-white/10 space-y-3 mt-4">
+                  <div className="p-4 rounded-2xl ios-glass-inset space-y-3 mt-4">
                     <div className="flex items-center justify-between pb-2 border-b border-neutral-200 dark:border-white/10">
                       <div className="flex items-center gap-2">
                         <Bookmark className="h-4 w-4 text-pink-500" />
@@ -2573,7 +2573,7 @@ export const InstagramManager: React.FC<InstagramManagerProps> = ({ lang, token:
 
             {/* FILE CONTENT INSPECTOR */}
             {inspectedAccount && (
-              <div className="p-3.5 sm:p-5 rounded-2xl border border-neutral-200 dark:border-white/10 bg-white dark:bg-[#121214] shadow-sm space-y-3.5">
+              <div className="p-3.5 sm:p-5 rounded-[24px] ios-glass-card space-y-3.5">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2.5 border-b border-neutral-200 dark:border-white/10">
                   <div>
                     <h4 className="text-sm font-bold text-neutral-900 dark:text-white flex items-center gap-2">
@@ -2885,7 +2885,7 @@ export const InstagramManager: React.FC<InstagramManagerProps> = ({ lang, token:
                   </button>
 
                   {showAdvancedStealth && (
-                    <div className="p-3.5 space-y-3 bg-white dark:bg-[#121214] border-t border-neutral-200 dark:border-white/10 text-xs">
+                    <div className="p-3.5 space-y-3 bg-white/30 dark:bg-white/[0.03] border-t border-[var(--ios-separator)] text-xs">
                       <div>
                         <label className="block text-[11px] font-semibold text-neutral-600 dark:text-neutral-400 mb-1">
                           {isFa ? 'مدل گوشی شبیه‌سازی‌شده (Android 15 & 14 Fingerprint):' : 'Simulated Android 15 / 14 Hardware:'}

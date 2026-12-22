@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Cpu,
   Activity,
@@ -8,7 +9,6 @@ import {
   ArrowUp,
   RefreshCw,
   ChevronUp,
-  ChevronDown,
   X,
   Server,
   Zap,
@@ -285,13 +285,16 @@ export const FooterResourceMonitor: React.FC<FooterResourceMonitorProps> = ({ to
   };
 
   return (
-    <footer className="sticky bottom-0 z-20 w-full border-t border-neutral-200/90 dark:border-white/10 bg-neutral-50/90 dark:bg-[#0c0c0e]/95 backdrop-blur-md py-1 px-3 flex items-center justify-center shrink-0">
+    <footer className="sticky bottom-0 z-20 w-full ios-glass-tabbar py-2.5 px-3 flex items-center justify-center shrink-0">
       <div className="relative">
         {/* Minimal Resource Pill - Small Width */}
-        <div
+        <motion.div
           ref={triggerRef}
           onClick={() => setIsOpen((prev) => !prev)}
-          className="group inline-flex items-center gap-1.5 sm:gap-2.5 px-2.5 sm:px-3 py-1 bg-white dark:bg-white/5 hover:bg-neutral-100 dark:hover:bg-white/10 border border-neutral-200/90 dark:border-white/10 rounded-full text-[10.5px] sm:text-xs font-medium text-neutral-700 dark:text-neutral-300 transition-all cursor-pointer shadow-xs max-w-fit select-none"
+          whileHover={{ scale: 1.02 }}
+          whileTap={{ scale: 0.96 }}
+          transition={{ type: 'spring', stiffness: 460, damping: 34, mass: 0.75 }}
+          className="group inline-flex items-center gap-1.5 sm:gap-2.5 px-3.5 sm:px-4 py-1.5 ios-glass-pill hover:brightness-110 rounded-full text-[10.5px] sm:text-xs font-medium text-neutral-700 dark:text-neutral-100 transition-all cursor-pointer max-w-fit select-none"
           title={isFa ? 'کلیک برای مشاهده اطلاعات سرور و جزئیات Railway' : 'Click to view server info & Railway details'}
           role="button"
           tabIndex={0}
@@ -379,16 +382,26 @@ export const FooterResourceMonitor: React.FC<FooterResourceMonitorProps> = ({ to
           )}
 
           {/* Arrow Indicator */}
-          <div className="ml-0.5 text-neutral-400 group-hover:text-neutral-600 dark:group-hover:text-neutral-200 transition-colors">
-            {isOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronUp className="h-3 w-3" />}
-          </div>
-        </div>
+          <motion.div
+            animate={{ rotate: isOpen ? 180 : 0 }}
+            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            className="ml-0.5 text-neutral-400 group-hover:text-neutral-600 dark:group-hover:text-neutral-200 transition-colors"
+          >
+            <ChevronUp className="h-3 w-3" />
+          </motion.div>
+        </motion.div>
 
         {/* Detailed Monitoring Popover Modal */}
+        <AnimatePresence>
         {isOpen && (
-          <div
+          <motion.div
+            key="server-monitor-popover"
             ref={popoverRef}
-            className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 w-[95vw] sm:w-[550px] max-w-[580px] max-h-[82vh] overflow-y-auto bg-white dark:bg-[#141417] border border-neutral-200 dark:border-white/10 rounded-2xl shadow-2xl p-3.5 sm:p-4 text-xs z-50 animate-in fade-in slide-in-from-bottom-2 duration-150"
+            initial={{ opacity: 0, y: 12, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 10, scale: 0.96 }}
+            transition={{ type: 'spring', stiffness: 390, damping: 34, mass: 0.85 }}
+            className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 w-[95vw] sm:w-[550px] max-w-[580px] max-h-[82vh] overflow-y-auto ios-glass-sheet ios-specular rounded-[26px] p-3.5 sm:p-4 text-xs z-50"
             dir={isFa ? 'rtl' : 'ltr'}
           >
             {/* Header */}
@@ -452,8 +465,14 @@ export const FooterResourceMonitor: React.FC<FooterResourceMonitorProps> = ({ to
             </div>
 
             {/* Inline Railway API Token Editor */}
+            <AnimatePresence>
             {showTokenEditor && (
-              <form
+              <motion.form
+                key="railway-token-editor"
+                initial={{ opacity: 0, y: -6, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -6, scale: 0.98 }}
+                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
                 onSubmit={handleSaveRailwayToken}
                 className="mb-3 p-3 rounded-xl bg-purple-500/5 border border-purple-500/20 space-y-2"
               >
@@ -490,8 +509,9 @@ export const FooterResourceMonitor: React.FC<FooterResourceMonitorProps> = ({ to
                     {savingToken ? (isFa ? 'در حال بررسی...' : 'Saving...') : (isFa ? 'ذخیره و استعلام' : 'Save')}
                   </button>
                 </div>
-              </form>
+              </motion.form>
             )}
+            </AnimatePresence>
 
             {/* RAILWAY SERVER & ACCOUNT INFO SECTION */}
             {(railwayConfigured || railwayInfo || railwayError) && (
@@ -600,7 +620,7 @@ export const FooterResourceMonitor: React.FC<FooterResourceMonitorProps> = ({ to
             {/* 4 Core Metric Cards */}
             <div className="grid grid-cols-2 gap-2 sm:gap-2.5 mb-3">
               {/* CPU Card */}
-              <div className="p-2.5 rounded-xl bg-neutral-50 dark:bg-white/5 border border-neutral-200/70 dark:border-white/5 flex flex-col justify-between">
+              <div className="p-2.5 rounded-2xl ios-glass-inset flex flex-col justify-between">
                 <div className="flex items-center justify-between mb-1.5">
                   <span className="flex items-center gap-1.5 text-neutral-600 dark:text-neutral-400 font-medium">
                     <Cpu className="h-3.5 w-3.5 text-blue-500" />
@@ -615,9 +635,11 @@ export const FooterResourceMonitor: React.FC<FooterResourceMonitorProps> = ({ to
                   </span>
                 </div>
                 <div className="w-full bg-neutral-200 dark:bg-neutral-800 h-1.5 rounded-full overflow-hidden mb-1.5">
-                  <div
-                    className={`h-full transition-all duration-300 ${metrics ? getBarColor(metrics.cpuPercent) : 'bg-blue-500'}`}
-                    style={{ width: `${Math.min(100, Math.max(0, metrics?.cpuPercent || 0))}%` }}
+                  <motion.div
+                    initial={false}
+                    animate={{ scaleX: Math.min(1, Math.max(0, (metrics?.cpuPercent || 0) / 100)) }}
+                    transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+                    className={`h-full w-full origin-left rtl:origin-right ${metrics ? getBarColor(metrics.cpuPercent) : 'bg-blue-500'}`}
                   />
                 </div>
                 <div className="text-[10px] text-neutral-500 dark:text-neutral-400 flex justify-between">
@@ -629,7 +651,7 @@ export const FooterResourceMonitor: React.FC<FooterResourceMonitorProps> = ({ to
               </div>
 
               {/* RAM Card */}
-              <div className="p-2.5 rounded-xl bg-neutral-50 dark:bg-white/5 border border-neutral-200/70 dark:border-white/5 flex flex-col justify-between">
+              <div className="p-2.5 rounded-2xl ios-glass-inset flex flex-col justify-between">
                 <div className="flex items-center justify-between mb-1.5">
                   <span className="flex items-center gap-1.5 text-neutral-600 dark:text-neutral-400 font-medium">
                     <Activity className="h-3.5 w-3.5 text-purple-500" />
@@ -644,9 +666,11 @@ export const FooterResourceMonitor: React.FC<FooterResourceMonitorProps> = ({ to
                   </span>
                 </div>
                 <div className="w-full bg-neutral-200 dark:bg-neutral-800 h-1.5 rounded-full overflow-hidden mb-1.5">
-                  <div
-                    className={`h-full transition-all duration-300 ${metrics ? getBarColor(metrics.ramPercent) : 'bg-purple-500'}`}
-                    style={{ width: `${Math.min(100, Math.max(0, metrics?.ramPercent || 0))}%` }}
+                  <motion.div
+                    initial={false}
+                    animate={{ scaleX: Math.min(1, Math.max(0, (metrics?.ramPercent || 0) / 100)) }}
+                    transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+                    className={`h-full w-full origin-left rtl:origin-right ${metrics ? getBarColor(metrics.ramPercent) : 'bg-purple-500'}`}
                   />
                 </div>
                 <div className="text-[10px] text-neutral-500 dark:text-neutral-400 flex justify-between font-mono">
@@ -660,7 +684,7 @@ export const FooterResourceMonitor: React.FC<FooterResourceMonitorProps> = ({ to
               </div>
 
               {/* Disk Card */}
-              <div className="p-2.5 rounded-xl bg-neutral-50 dark:bg-white/5 border border-neutral-200/70 dark:border-white/5 flex flex-col justify-between">
+              <div className="p-2.5 rounded-2xl ios-glass-inset flex flex-col justify-between">
                 <div className="flex items-center justify-between mb-1.5">
                   <span className="flex items-center gap-1.5 text-neutral-600 dark:text-neutral-400 font-medium">
                     <HardDrive className="h-3.5 w-3.5 text-amber-500" />
@@ -675,9 +699,11 @@ export const FooterResourceMonitor: React.FC<FooterResourceMonitorProps> = ({ to
                   </span>
                 </div>
                 <div className="w-full bg-neutral-200 dark:bg-neutral-800 h-1.5 rounded-full overflow-hidden mb-1.5">
-                  <div
-                    className={`h-full transition-all duration-300 ${metrics ? getBarColor(metrics.diskPercent) : 'bg-amber-500'}`}
-                    style={{ width: `${Math.min(100, Math.max(0, metrics?.diskPercent || 0))}%` }}
+                  <motion.div
+                    initial={false}
+                    animate={{ scaleX: Math.min(1, Math.max(0, (metrics?.diskPercent || 0) / 100)) }}
+                    transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+                    className={`h-full w-full origin-left rtl:origin-right ${metrics ? getBarColor(metrics.diskPercent) : 'bg-amber-500'}`}
                   />
                 </div>
                 <div className="text-[10px] text-neutral-500 dark:text-neutral-400 flex justify-between font-mono">
@@ -691,7 +717,7 @@ export const FooterResourceMonitor: React.FC<FooterResourceMonitorProps> = ({ to
               </div>
 
               {/* Network & Uptime Card */}
-              <div className="p-2.5 rounded-xl bg-neutral-50 dark:bg-white/5 border border-neutral-200/70 dark:border-white/5 flex flex-col justify-between">
+              <div className="p-2.5 rounded-2xl ios-glass-inset flex flex-col justify-between">
                 <div className="flex items-center justify-between mb-1 text-neutral-600 dark:text-neutral-400 font-medium">
                   <span className="flex items-center gap-1.5">
                     <Zap className="h-3.5 w-3.5 text-emerald-500" />
@@ -728,7 +754,7 @@ export const FooterResourceMonitor: React.FC<FooterResourceMonitorProps> = ({ to
 
             {/* Sparkline trend from history */}
             {history.length > 3 && (
-              <div className="p-2.5 rounded-xl bg-neutral-50 dark:bg-white/5 border border-neutral-200/70 dark:border-white/5 mb-3">
+              <div className="p-2.5 rounded-2xl ios-glass-inset mb-3">
                 <div className="flex items-center justify-between text-[10px] text-neutral-500 dark:text-neutral-400 mb-1.5">
                   <span className="flex items-center gap-1.5 font-medium">
                     <Layers className="h-3 w-3 text-indigo-500" />
@@ -813,8 +839,9 @@ export const FooterResourceMonitor: React.FC<FooterResourceMonitorProps> = ({ to
                 </span>
               )}
             </div>
-          </div>
+          </motion.div>
         )}
+        </AnimatePresence>
       </div>
     </footer>
   );

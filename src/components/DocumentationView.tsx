@@ -569,7 +569,7 @@ export const DocumentationView: React.FC<DocumentationViewProps> = ({
   return (
     <div className={`space-y-3 sm:space-y-4 max-w-5xl mx-auto ${isModalView ? 'pb-2' : 'pb-8'}`}>
       {/* Header Banner */}
-      <div className="bg-white dark:bg-[#121214] border border-neutral-200 dark:border-white/10 rounded-xl sm:rounded-2xl p-3 sm:p-4 shadow-sm">
+      <div className="ios-glass-inset rounded-2xl p-3 sm:p-4">
         {!isModalView && (
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-3">
             <div className="flex items-start gap-2.5 sm:gap-3.5">
@@ -643,7 +643,7 @@ export const DocumentationView: React.FC<DocumentationViewProps> = ({
       {/* Doc Sections List */}
       <div className="space-y-2 sm:space-y-3">
         {filteredSections.length === 0 ? (
-          <div className="text-center py-8 sm:py-12 bg-white dark:bg-[#121214] border border-neutral-200 dark:border-white/10 rounded-xl p-4 sm:p-6">
+          <div className="text-center py-8 sm:py-12 ios-glass-inset rounded-2xl p-4 sm:p-6">
             <BookOpen className="h-8 w-8 text-neutral-400 mx-auto opacity-50 mb-1.5" />
             <p className="text-xs text-neutral-500 dark:text-neutral-400">
               {isFa ? 'هیچ موردی مطابق با جستجوی شما یافت نشد.' : 'No documentation section matches your search query.'}
@@ -657,7 +657,7 @@ export const DocumentationView: React.FC<DocumentationViewProps> = ({
             return (
               <div
                 key={section.id}
-                className="bg-white dark:bg-[#121214] border border-neutral-200 dark:border-white/10 rounded-xl sm:rounded-2xl overflow-hidden shadow-sm transition hover:border-neutral-300 dark:hover:border-white/20"
+                className="ios-glass-inset rounded-2xl overflow-hidden transition hover:brightness-105"
               >
                 {/* Accordion Header Bar */}
                 <button

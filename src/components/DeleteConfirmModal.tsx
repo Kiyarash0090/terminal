@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { Trash2, AlertTriangle, X, RefreshCw } from 'lucide-react';
 import { Language } from '../types';
 
@@ -40,23 +41,35 @@ export const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, isLoading, onClose]);
 
-  if (!isOpen) return null;
-
   const defaultTitle = isFa ? 'تایید نهایی حذف' : 'Confirm Deletion';
   const defaultDescription = isFa
     ? 'آیا از حذف این مورد اطمینان دارید؟ این اطلاعات به صورت کامل پاک خواهند شد و قابل بازگشت نیستند.'
     : 'Are you sure you want to delete this item? This action is permanent and cannot be undone.';
 
   return (
-    <div
-      className="fixed inset-0 z-[100] bg-black/65 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 transition-all animate-fadeIn"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !isLoading) {
-          onClose();
-        }
-      }}
-    >
-      <div className="bg-white dark:bg-[#18181b] border border-neutral-200 dark:border-neutral-800 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden transform transition-all animate-scaleUp">
+    <AnimatePresence>
+      {isOpen && (
+        <motion.div
+          key="delete-backdrop"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.18 }}
+          className="fixed inset-0 z-[100] bg-black/65 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isLoading) {
+              onClose();
+            }
+          }}
+        >
+          <motion.div
+            key="delete-dialog"
+            initial={{ opacity: 0, scale: 0.92, y: 12 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.95, y: 8 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 28 }}
+            className="ios-glass-sheet ios-specular rounded-[26px] w-full max-w-md overflow-hidden"
+          >
         {/* Top Accent Line */}
         <div className="h-1.5 w-full bg-gradient-to-r from-rose-500 via-red-500 to-amber-500" />
 
@@ -137,7 +150,9 @@ export const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
             </button>
           </div>
         </div>
-      </div>
-    </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 };

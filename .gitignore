@@ -10,6 +10,7 @@ coverage/
 # Runtime credentials & server state
 .serverdash_config.json
 .serverdash_metrics.json
+.bot_api_config.json
 .terminal_cwd
 telegram_bot/config.json
 !telegram_bot/config.json.example

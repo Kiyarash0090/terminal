@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { Cpu, Play, StopCircle, RefreshCw, Terminal, Eye, Search, Radio, Copy, Check, X, ShieldAlert, GitCommit, UploadCloud, ArrowDown, Trash2, Boxes, Shield, RotateCcw } from 'lucide-react';
 import { BackgroundTask, SystemProcess, Language } from '../types';
 import { translations } from '../locales/translations';
@@ -324,7 +325,7 @@ export const ProcessManager: React.FC<ProcessManagerProps> = ({ token, lang, isA
         <div className="flex items-center gap-2">
           <button
             onClick={fetchProcesses}
-            className="p-2 rounded-xl border border-neutral-300 dark:border-white/10 bg-white dark:bg-[#121214] hover:bg-neutral-100 dark:hover:bg-white/5 text-neutral-800 dark:text-neutral-200 transition cursor-pointer"
+            className="p-2 rounded-xl ios-glass-pill hover:brightness-110 text-neutral-800 dark:text-neutral-200 transition cursor-pointer active:scale-95"
             title={lang === 'fa' ? 'بروزرسانی' : 'Refresh'}
           >
             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
@@ -335,7 +336,7 @@ export const ProcessManager: React.FC<ProcessManagerProps> = ({ token, lang, isA
 
 
       {/* Dedicated Deploy & Launch Section */}
-      <div className="p-3 sm:p-5 rounded-xl sm:rounded-2xl border border-neutral-200 dark:border-white/10 bg-white dark:bg-[#121214] shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 sm:gap-4 transition hover:shadow-md">
+      <div className="p-3 sm:p-5 rounded-[22px] ios-glass-card ios-specular flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 sm:gap-4 transition">
         <div className="flex items-start gap-2.5 sm:gap-3.5">
           <div className="p-2 sm:p-3 rounded-lg sm:rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5">
             <UploadCloud className="h-4 w-4 sm:h-6 sm:w-6" />
@@ -370,7 +371,7 @@ export const ProcessManager: React.FC<ProcessManagerProps> = ({ token, lang, isA
       </div>
 
       {/* Active Background Tasks List */}
-      <div className="p-3 sm:p-5 rounded-xl sm:rounded-2xl border border-neutral-200 dark:border-white/10 bg-white dark:bg-[#121214] shadow-sm space-y-3 sm:space-y-4">
+      <div className="p-3 sm:p-5 rounded-[22px] ios-glass-card space-y-3 sm:space-y-4">
         <div className="flex items-center justify-between border-b border-neutral-100 dark:border-white/5 pb-2.5">
           <div className="flex items-center gap-2">
             <h3 className="text-xs sm:text-sm font-bold text-neutral-800 dark:text-neutral-200">
@@ -405,10 +406,17 @@ export const ProcessManager: React.FC<ProcessManagerProps> = ({ token, lang, isA
           </div>
         ) : (
           <div className="space-y-2.5">
-            {tasks.map((task) => (
-              <div
+            <AnimatePresence initial={false}>
+            {tasks.map((task, idx) => (
+              <motion.div
                 key={task.id}
-                className="p-2.5 sm:p-3.5 rounded-lg sm:rounded-xl border border-neutral-200/80 dark:border-white/5 bg-neutral-50/50 dark:bg-white/[0.02] hover:bg-neutral-100/60 dark:hover:bg-white/[0.04] transition flex flex-col md:flex-row md:items-center justify-between gap-2.5"
+                layout
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.96, y: -6 }}
+                transition={{ duration: 0.24, delay: Math.min(idx * 0.04, 0.2), ease: [0.22, 1, 0.36, 1] }}
+                whileHover={{ scale: 1.006 }}
+                className="p-2.5 sm:p-3.5 rounded-2xl ios-glass-inset hover:brightness-105 transition-all flex flex-col md:flex-row md:items-center justify-between gap-2.5"
               >
                 <div className="flex items-start gap-2.5 min-w-0">
                   <div className="p-1.5 sm:p-2 rounded-lg bg-blue-500/10 text-blue-500 shrink-0 mt-0.5">
@@ -516,15 +524,16 @@ export const ProcessManager: React.FC<ProcessManagerProps> = ({ token, lang, isA
                     <Trash2 className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
                   </button>
                 </div>
-              </div>
+              </motion.div>
             ))}
+            </AnimatePresence>
           </div>
         )}
       </div>
 
       {/* System Processes Table */}
-      <div className="p-3 sm:p-5 rounded-xl sm:rounded-2xl border border-neutral-200 dark:border-white/10 bg-white dark:bg-[#121214] shadow-sm space-y-3 sm:space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-neutral-100 dark:border-white/5 pb-2.5">
+      <div className="p-3 sm:p-5 rounded-[22px] ios-glass-card space-y-3 sm:space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-[var(--ios-separator)] pb-2.5">
           <h3 className="text-xs sm:text-sm font-bold text-neutral-800 dark:text-neutral-200">{t.systemProcesses}</h3>
           <div className="relative w-full sm:w-64">
             <Search className="h-3.5 w-3.5 text-neutral-400 absolute left-2.5 top-2" />
@@ -533,14 +542,14 @@ export const ProcessManager: React.FC<ProcessManagerProps> = ({ token, lang, isA
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={t.searchProcess}
-              className="pl-7 pr-3 py-1 rounded-lg sm:rounded-xl border border-neutral-300 dark:border-white/10 bg-neutral-50 dark:bg-white/5 text-[11px] sm:text-xs text-neutral-900 dark:text-neutral-100 w-full focus:ring-1 focus:ring-blue-500 outline-none"
+              className="pl-7 pr-3 py-1 rounded-xl ios-glass-input text-[11px] sm:text-xs text-neutral-900 dark:text-neutral-100 w-full outline-none"
             />
           </div>
         </div>
 
         <div className="overflow-x-auto max-h-96 scrollbar-thin scrollbar-thumb-neutral-300 dark:scrollbar-thumb-neutral-800 dir-ltr">
           <table className="w-full min-w-[480px] text-left text-[11px] sm:text-xs font-mono">
-            <thead className="bg-neutral-200 dark:bg-[#18181b] text-neutral-600 dark:text-neutral-400 font-semibold sticky top-0 z-10 border-b border-neutral-300 dark:border-white/10">
+            <thead className="ios-glass-thead text-neutral-600 dark:text-neutral-300 font-semibold sticky top-0 z-10">
               <tr>
                 <th className="p-1.5 sm:p-2.5 w-14 sm:w-16">PID</th>
                 <th className="p-1.5 sm:p-2.5 w-16 sm:w-20 hidden sm:table-cell">User</th>
@@ -574,11 +583,28 @@ export const ProcessManager: React.FC<ProcessManagerProps> = ({ token, lang, isA
       </div>
 
       {/* Live Logs View Modal */}
+      <AnimatePresence>
       {activeTaskLogs && (
-        <div className="fixed inset-0 z-50 bg-black/50 dark:bg-black/75 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-neutral-950 text-neutral-900 dark:text-neutral-100 rounded-2xl border border-neutral-200 dark:border-neutral-800 w-full max-w-4xl h-[85vh] flex flex-col shadow-2xl overflow-hidden font-mono text-xs">
+        <motion.div
+          key="live-logs-backdrop"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.2 }}
+          onClick={() => setActiveTaskLogs(null)}
+          className="fixed inset-0 z-50 bg-black/50 dark:bg-black/75 backdrop-blur-md flex items-center justify-center p-4"
+        >
+          <motion.div
+            key="live-logs-dialog"
+            initial={{ opacity: 0, scale: 0.94, y: 14 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: 8 }}
+            transition={{ type: 'spring', stiffness: 400, damping: 30 }}
+            onClick={(e) => e.stopPropagation()}
+            className="ios-glass-thick text-neutral-900 dark:text-neutral-100 rounded-[26px] w-full max-w-4xl h-[85vh] flex flex-col overflow-hidden font-mono text-xs"
+          >
             {/* Modal Header */}
-            <div className="p-4 bg-neutral-100 dark:bg-neutral-900 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-3 shrink-0">
+            <div className="p-4 bg-white/35 dark:bg-white/[0.04] border-b border-[var(--ios-separator)] flex items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-2 min-w-0">
                 <Terminal className="h-5 w-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                 <div className="min-w-0">
@@ -685,9 +711,10 @@ export const ProcessManager: React.FC<ProcessManagerProps> = ({ token, lang, isA
                 بستن
               </button>
             </div>
-          </div>
-        </div>
+          </motion.div>
+        </motion.div>
       )}
+      </AnimatePresence>
 
       {/* Update Project Modal */}
       <ProjectUpdateModal

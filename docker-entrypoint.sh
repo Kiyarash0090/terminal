@@ -28,8 +28,15 @@ fi
 # 2. Start local Telegram Bot API server in background
 mkdir -p "$BOT_API_DATA_DIR" "$BOT_API_TEMP_DIR" "$(dirname "$BOT_API_LOG_FILE")"
 
-API_ID="${TELEGRAM_API_ID:-${API_ID:-}}"
-API_HASH="${TELEGRAM_API_HASH:-${API_HASH:-}}"
+SAVED_API_ID=""
+SAVED_API_HASH=""
+if [ -f "/app/.bot_api_config.json" ] && command -v node >/dev/null 2>&1; then
+  SAVED_API_ID="$(node -e "try{const c=require('/app/.bot_api_config.json');if(c&&c.api_id!=null)process.stdout.write(String(c.api_id).trim())}catch{}" 2>/dev/null || true)"
+  SAVED_API_HASH="$(node -e "try{const c=require('/app/.bot_api_config.json');if(c&&typeof c.api_hash==='string')process.stdout.write(c.api_hash.trim())}catch{}" 2>/dev/null || true)"
+fi
+
+API_ID="${SAVED_API_ID:-${TELEGRAM_API_ID:-${API_ID:-}}}"
+API_HASH="${SAVED_API_HASH:-${TELEGRAM_API_HASH:-${API_HASH:-}}}"
 
 if [ "${BOT_API_ENABLED:-1}" != "0" ] && [ "${BOT_API_ENABLED:-1}" != "false" ]; then
   if [ -n "$API_ID" ] && [ -n "$API_HASH" ]; then

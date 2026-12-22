@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { UploadCloud, File, Folder, X, Check, RefreshCw } from 'lucide-react';
 import { Language } from '../types';
 
@@ -38,8 +39,6 @@ export const DirectFileUploadModal: React.FC<DirectFileUploadModalProps> = ({
       setUploadProgress('');
     }
   }, [isOpen]);
-
-  if (!isOpen) return null;
 
   const handleFilesAdded = (incomingFiles: FileList | File[]) => {
     const newFiles: StagedFile[] = Array.from(incomingFiles).map(file => ({
@@ -185,12 +184,28 @@ export const DirectFileUploadModal: React.FC<DirectFileUploadModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#090d16]/80 backdrop-blur-md flex items-center justify-center p-4">
-      <div 
-        id="direct-file-uploader-modal"
-        className="bg-[#0d1117] border border-neutral-800 rounded-2xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden text-neutral-200"
-        dir={lang === 'fa' ? 'rtl' : 'ltr'}
-      >
+    <AnimatePresence>
+      {isOpen && (
+        <motion.div
+          key="direct-upload-backdrop"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.2 }}
+          onClick={onClose}
+          className="fixed inset-0 z-50 bg-[#090d16]/80 backdrop-blur-md flex items-center justify-center p-4"
+        >
+          <motion.div
+            key="direct-upload-dialog"
+            id="direct-file-uploader-modal"
+            initial={{ opacity: 0, scale: 0.94, y: 14 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: 8 }}
+            transition={{ type: 'spring', stiffness: 400, damping: 30 }}
+            onClick={(e) => e.stopPropagation()}
+            className="ios-glass-dark-sheet ios-specular rounded-[26px] w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden text-neutral-200"
+            dir={lang === 'fa' ? 'rtl' : 'ltr'}
+          >
         {/* Modal Header */}
         <div className="p-5 border-b border-neutral-800 flex items-center justify-between bg-[#161b22]">
           <div className="flex items-center gap-3">
@@ -356,7 +371,9 @@ export const DirectFileUploadModal: React.FC<DirectFileUploadModalProps> = ({
             </button>
           </div>
         </div>
-      </div>
-    </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 };

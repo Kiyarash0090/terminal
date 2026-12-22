@@ -104,7 +104,7 @@ export const LogsViewer: React.FC<LogsViewerProps> = ({ token, lang }) => {
 
           <button
             onClick={fetchLogs}
-            className="p-2 rounded-xl border border-neutral-300 dark:border-white/10 bg-white dark:bg-[#121214] hover:bg-neutral-100 dark:hover:bg-white/5 text-neutral-800 dark:text-neutral-200 transition cursor-pointer"
+            className="p-2 rounded-xl ios-glass-pill hover:brightness-110 text-neutral-800 dark:text-neutral-200 transition cursor-pointer active:scale-95"
             title="بروزرسانی لاگ‌ها"
           >
             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
@@ -113,7 +113,7 @@ export const LogsViewer: React.FC<LogsViewerProps> = ({ token, lang }) => {
       </div>
 
       {/* Search and Filters */}
-      <div className="p-4 rounded-2xl border border-neutral-200 dark:border-white/10 bg-white dark:bg-[#121214] flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xl select-none">
+      <div className="p-4 rounded-[22px] ios-glass-card flex flex-col sm:flex-row sm:items-center justify-between gap-3 select-none">
         <div className="relative flex-1">
           <Search className="h-4 w-4 text-neutral-400 absolute left-3 top-2.5" />
           <input
@@ -121,7 +121,7 @@ export const LogsViewer: React.FC<LogsViewerProps> = ({ token, lang }) => {
             value={searchQuery || ''}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder={t.searchLogs}
-            className="w-full pl-9 pr-3 py-2 rounded-xl border border-neutral-300 dark:border-white/10 bg-neutral-50 dark:bg-white/5 text-xs text-neutral-900 dark:text-neutral-100 font-mono focus:outline-none focus:ring-1 focus:ring-blue-500"
+            className="w-full pl-9 pr-3 py-2 rounded-xl ios-glass-input text-xs text-neutral-900 dark:text-neutral-100 font-mono focus:outline-none"
           />
         </div>
 
@@ -143,7 +143,7 @@ export const LogsViewer: React.FC<LogsViewerProps> = ({ token, lang }) => {
 
       {/* Log Console Container */}
       <div
-        className="relative rounded-2xl border border-neutral-200 dark:border-white/10 bg-white dark:bg-[#121214] text-neutral-800 dark:text-neutral-200 p-4 sm:p-5 font-mono text-xs h-[520px] overflow-y-auto space-y-2.5 shadow-xl select-text cursor-text overscroll-contain touch-pan-y"
+        className="relative rounded-[22px] ios-glass-thick text-neutral-800 dark:text-neutral-200 p-4 sm:p-5 font-mono text-xs h-[520px] overflow-y-auto space-y-2.5 select-text cursor-text overscroll-contain touch-pan-y"
         dir="ltr"
         style={{ WebkitOverflowScrolling: 'touch' }}
       >

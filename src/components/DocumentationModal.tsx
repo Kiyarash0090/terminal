@@ -1,7 +1,9 @@
 import React, { useEffect } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { X, BookOpen, Command } from 'lucide-react';
 import { Language } from '../types';
 import { DocumentationView } from './DocumentationView';
+import { IOSPortal, IOS_SPRING_SHEET } from './IOSGlass';
 
 interface DocumentationModalProps {
   isOpen: boolean;
@@ -27,15 +29,30 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
-  if (!isOpen) return null;
-
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-1.5 sm:p-4 bg-black/70 backdrop-blur-md animate-fadeIn">
-      {/* Modal Dialog Window */}
-      <div 
-        className="bg-white dark:bg-[#121214] border border-neutral-200 dark:border-white/15 rounded-xl sm:rounded-3xl shadow-2xl w-full max-w-4xl max-h-[94vh] sm:max-h-[88vh] flex flex-col overflow-hidden transition-all duration-200"
-        dir={isFa ? 'rtl' : 'ltr'}
-      >
+    <IOSPortal>
+    <AnimatePresence>
+      {isOpen && (
+        <motion.div
+          key="doc-backdrop"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.22 }}
+          onClick={onClose}
+          className="fixed inset-0 z-50 flex items-center justify-center p-1.5 sm:p-4 bg-black/50 backdrop-blur-sm"
+        >
+          {/* Modal Dialog Window */}
+          <motion.div
+            key="doc-dialog"
+            initial={{ opacity: 0, scale: 0.95, y: 18 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: 12 }}
+            transition={IOS_SPRING_SHEET}
+            onClick={(e) => e.stopPropagation()}
+            className="ios-glass-thick ios-specular rounded-[28px] w-full max-w-4xl max-h-[94vh] sm:max-h-[88vh] flex flex-col overflow-hidden"
+            dir={isFa ? 'rtl' : 'ltr'}
+          >
         {/* Modal Header */}
         <div className="px-3 sm:px-6 py-2.5 sm:py-3.5 border-b border-neutral-200 dark:border-white/10 flex items-center justify-between bg-neutral-50/80 dark:bg-white/[0.03] shrink-0">
           <div className="flex items-center gap-2 sm:gap-3">
@@ -94,7 +111,10 @@ export const DocumentationModal: React.FC<DocumentationModalProps> = ({
             {isFa ? 'متوجه شدم (بستن)' : 'Got it (Close)'}
           </button>
         </div>
-      </div>
-    </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+    </IOSPortal>
   );
 };

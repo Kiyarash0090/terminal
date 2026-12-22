@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { Package, Trash2, Search, RefreshCw, X, Plus, AlertTriangle, CheckSquare, Square, Check, Loader2, Boxes } from 'lucide-react';
 import { Language } from '../types';
 import { DeleteConfirmModal } from './DeleteConfirmModal';
@@ -78,8 +79,6 @@ export const PythonPackagesModal: React.FC<PythonPackagesModalProps> = ({
       setConfirmDeleteAll(false);
     }
   }, [isOpen]);
-
-  if (!isOpen) return null;
 
   const filteredPackages = packages.filter(p =>
     p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -220,11 +219,27 @@ export const PythonPackagesModal: React.FC<PythonPackagesModalProps> = ({
   const isAllSelected = filteredPackages.length > 0 && selectedPackages.size === filteredPackages.length;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200">
-      <div
-        className="bg-white dark:bg-[#121214] border border-neutral-200 dark:border-white/10 rounded-2xl w-full max-w-3xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden"
-        dir={isFa ? 'rtl' : 'ltr'}
-      >
+    <AnimatePresence>
+      {isOpen && (
+        <motion.div
+          key="py-packages-backdrop"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.2 }}
+          onClick={onClose}
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+        >
+          <motion.div
+            key="py-packages-dialog"
+            initial={{ opacity: 0, scale: 0.94, y: 14 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: 8 }}
+            transition={{ type: 'spring', stiffness: 400, damping: 30 }}
+            onClick={(e) => e.stopPropagation()}
+            className="ios-glass-thick ios-specular rounded-[26px] w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden"
+            dir={isFa ? 'rtl' : 'ltr'}
+          >
         {/* Header */}
         <div className="p-4 border-b border-neutral-200 dark:border-white/10 flex items-center justify-between bg-neutral-50/50 dark:bg-white/[0.02]">
           <div className="flex items-center gap-2.5">
@@ -476,7 +491,9 @@ export const PythonPackagesModal: React.FC<PythonPackagesModalProps> = ({
               : (isFa ? `آیا از حذف ${deleteModal.count || 1} کتابخانه انتخاب‌شده اطمینان دارید؟` : `Are you sure you want to uninstall ${deleteModal.count || 1} selected package(s)?`)
           }
         />
-      </div>
-    </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 };

@@ -8,6 +8,10 @@ interface LocalBotApiStatus {
   localMode: boolean;
   maxUploadMb: number;
   hasApiCredentials: boolean;
+  credentialsSource?: 'file' | 'env' | 'none';
+  apiId?: string;
+  hasSavedApiHash?: boolean;
+  apiHashMasked?: string | null;
   binaryInstalled: boolean;
   binaryPath: string | null;
   binaryVersion: string | null;
@@ -69,6 +73,7 @@ export const TelegramBotManager: React.FC<TelegramBotManagerProps> = ({ token, l
   const [localApiLoading, setLocalApiLoading] = useState(false);
   const [localApiTesting, setLocalApiTesting] = useState(false);
   const [localApiActionLoading, setLocalApiActionLoading] = useState(false);
+  const [localApiSaving, setLocalApiSaving] = useState(false);
   const [localApiTestResult, setLocalApiTestResult] = useState<LocalBotApiTestResult | null>(null);
   const [apiIdInput, setApiIdInput] = useState('');
   const [apiHashInput, setApiHashInput] = useState('');
@@ -98,11 +103,59 @@ export const TelegramBotManager: React.FC<TelegramBotManagerProps> = ({ token, l
       if (resp.ok && resp.headers.get('content-type')?.includes('application/json')) {
         const data = await resp.json();
         setLocalApiStatus(data);
+        if (typeof data.apiId === 'string') {
+          setApiIdInput(data.apiId);
+        }
       }
     } catch (err) {
       console.error('Failed to fetch local Bot API status:', err);
     } finally {
       setLocalApiLoading(false);
+    }
+  };
+
+  const handleSaveLocalBotApiConfig = async () => {
+    if (!token) return;
+    setLocalApiSaving(true);
+    setMessage(null);
+    try {
+      const resp = await fetch('/api/telegram-bot/local-api/config', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          api_id: apiIdInput.trim(),
+          api_hash: apiHashInput.trim()
+        })
+      });
+      const data = await resp.json();
+      if (data.status) {
+        setLocalApiStatus(data.status);
+        if (typeof data.status.apiId === 'string') {
+          setApiIdInput(data.status.apiId);
+        }
+      }
+      if (resp.ok && data.success) {
+        setApiHashInput('');
+        setMessage({
+          text: isFa ? 'مقادیر سرور محلی Bot API با موفقیت ذخیره شد.' : 'Local Bot API credentials saved successfully.',
+          type: 'success'
+        });
+      } else {
+        setMessage({
+          text: data.error || (isFa ? 'خطا در ذخیره مقادیر Bot API' : 'Failed to save Bot API credentials'),
+          type: 'error'
+        });
+      }
+    } catch (err: any) {
+      setMessage({
+        text: err?.message || (isFa ? 'خطا در ارتباط با سرور' : 'Network error'),
+        type: 'error'
+      });
+    } finally {
+      setLocalApiSaving(false);
     }
   };
 
@@ -159,8 +212,14 @@ export const TelegramBotManager: React.FC<TelegramBotManagerProps> = ({ token, l
         })
       });
       const data = await resp.json();
-      if (data.status) setLocalApiStatus(data.status);
+      if (data.status) {
+        setLocalApiStatus(data.status);
+        if (typeof data.status.apiId === 'string') {
+          setApiIdInput(data.status.apiId);
+        }
+      }
       if (resp.ok && data.success) {
+        setApiHashInput('');
         setMessage({
           text: isFa ? 'سرور محلی Bot API با موفقیت راه‌اندازی شد.' : 'Local Bot API server started successfully.',
           type: 'success'
@@ -443,7 +502,7 @@ export const TelegramBotManager: React.FC<TelegramBotManagerProps> = ({ token, l
         
         {/* Config and control Column */}
         <div className="lg:col-span-1 space-y-4 sm:space-y-6">
-          <div className="bg-white dark:bg-neutral-900 border border-gray-100 dark:border-neutral-800 rounded-xl sm:rounded-2xl p-3.5 sm:p-5 shadow-sm">
+          <div className="ios-glass-inset rounded-2xl p-3.5 sm:p-5">
             <h3 className="text-xs sm:text-base font-semibold text-gray-900 dark:text-neutral-100 mb-3 sm:mb-4 flex items-center gap-2">
               <Save className="h-4 w-4 sm:h-5 sm:w-5 text-sky-500" />
               {isFa ? 'پیکربندی اتصال تلگرام' : 'Telegram Credentials'}
@@ -515,7 +574,7 @@ export const TelegramBotManager: React.FC<TelegramBotManagerProps> = ({ token, l
           </div>
 
           {/* Controller Card */}
-          <div className="bg-white dark:bg-neutral-900 border border-gray-100 dark:border-neutral-800 rounded-xl sm:rounded-2xl p-3.5 sm:p-5 shadow-sm space-y-3 sm:space-y-4">
+          <div className="ios-glass-inset rounded-2xl p-3.5 sm:p-5 space-y-3 sm:space-y-4">
             <h3 className="text-xs sm:text-base font-semibold text-gray-900 dark:text-neutral-100 flex items-center gap-2">
               <Power className="h-4 w-4 sm:h-5 sm:w-5 text-indigo-500" />
               {isFa ? 'کنترلر وضعیت ربات' : 'Bot Process Control'}
@@ -573,7 +632,7 @@ export const TelegramBotManager: React.FC<TelegramBotManagerProps> = ({ token, l
 
         {/* Right Section: Live Logs Column */}
         <div className="lg:col-span-2">
-          <div className="bg-white dark:bg-neutral-900 border border-gray-100 dark:border-neutral-800 rounded-xl sm:rounded-2xl p-3.5 sm:p-5 shadow-sm flex flex-col h-[400px] sm:h-[480px]">
+          <div className="ios-glass-inset rounded-2xl p-3.5 sm:p-5 flex flex-col h-[400px] sm:h-[480px]">
             <div className="flex justify-between items-center mb-3 sm:mb-4 gap-2">
               <h3 className="text-xs sm:text-base font-semibold text-gray-900 dark:text-neutral-100 flex items-center gap-2">
                 <RefreshCw className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-sky-500" />
@@ -626,7 +685,7 @@ export const TelegramBotManager: React.FC<TelegramBotManagerProps> = ({ token, l
       </div>
 
       {/* Local Telegram Bot API Server Status & Test Card */}
-      <div className="bg-white dark:bg-neutral-900 border border-gray-100 dark:border-neutral-800 rounded-xl sm:rounded-2xl p-3.5 sm:p-5 shadow-sm space-y-4">
+      <div className="ios-glass-inset rounded-2xl p-3.5 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 dark:border-neutral-800 pb-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="p-2 bg-indigo-50 dark:bg-indigo-950/30 text-indigo-500 rounded-lg shrink-0">
@@ -707,9 +766,24 @@ export const TelegramBotManager: React.FC<TelegramBotManagerProps> = ({ token, l
           </div>
         </div>
 
-        {/* Manual Start Credentials (when env vars aren't set yet and server is offline) */}
-        {localApiStatus && localApiStatus.binaryInstalled && !localApiStatus.hasApiCredentials && !localApiStatus.httpReachable && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-xl bg-gray-50 dark:bg-neutral-950 border border-gray-100 dark:border-neutral-800">
+        {/* Persistent Credentials (saved in .bot_api_config.json across restarts) */}
+        <div className="p-3 rounded-xl bg-gray-50 dark:bg-neutral-950 border border-gray-100 dark:border-neutral-800 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold text-gray-600 dark:text-neutral-300">
+              {isFa ? 'مقادیر اتصال سرور محلی (ذخیره دائمی)' : 'Local Server Credentials (Persisted)'}
+            </span>
+            {localApiStatus?.credentialsSource === 'file' && (
+              <span className="text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                {isFa ? 'ذخیره‌شده روی سرور' : 'Saved on server'}
+              </span>
+            )}
+            {localApiStatus?.credentialsSource === 'env' && (
+              <span className="text-[10px] font-medium text-indigo-600 dark:text-indigo-400">
+                {isFa ? 'خوانده‌شده از متغیر محیطی' : 'Loaded from env'}
+              </span>
+            )}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2.5 items-end">
             <div>
               <label className="block text-[11px] font-semibold text-gray-500 dark:text-neutral-400 mb-1">
                 API_ID (my.telegram.org)
@@ -719,7 +793,7 @@ export const TelegramBotManager: React.FC<TelegramBotManagerProps> = ({ token, l
                 value={apiIdInput}
                 onChange={(e) => setApiIdInput(e.target.value)}
                 placeholder="e.g. 12345678"
-                className="w-full px-3 py-1.5 text-xs sm:text-sm bg-white dark:bg-neutral-900 border border-gray-200 dark:border-neutral-800 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-gray-800 dark:text-neutral-200 font-mono"
+                className="w-full px-3 py-1.5 text-xs sm:text-sm bg-white dark:bg-neutral-900 border border-gray-200 dark:border-neutral-800 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-gray-800 dark:text-neutral-200 font-mono transition-shadow"
               />
             </div>
             <div>
@@ -730,12 +804,25 @@ export const TelegramBotManager: React.FC<TelegramBotManagerProps> = ({ token, l
                 type="password"
                 value={apiHashInput}
                 onChange={(e) => setApiHashInput(e.target.value)}
-                placeholder="32-char hex API_HASH"
-                className="w-full px-3 py-1.5 text-xs sm:text-sm bg-white dark:bg-neutral-900 border border-gray-200 dark:border-neutral-800 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-gray-800 dark:text-neutral-200 font-mono"
+                placeholder={
+                  localApiStatus?.hasSavedApiHash
+                    ? (isFa ? `ذخیره شده (${localApiStatus.apiHashMasked}) — برای تغییر وارد کنید` : `Saved (${localApiStatus.apiHashMasked}) — leave blank to keep`)
+                    : '32-char hex API_HASH'
+                }
+                className="w-full px-3 py-1.5 text-xs sm:text-sm bg-white dark:bg-neutral-900 border border-gray-200 dark:border-neutral-800 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-gray-800 dark:text-neutral-200 font-mono transition-shadow"
               />
             </div>
+            <button
+              type="button"
+              onClick={handleSaveLocalBotApiConfig}
+              disabled={localApiSaving || !apiIdInput.trim() || (!apiHashInput.trim() && !localApiStatus?.hasSavedApiHash)}
+              className="flex items-center justify-center gap-1.5 px-4 py-1.5 sm:py-2 bg-indigo-500 hover:bg-indigo-600 disabled:bg-neutral-200 dark:disabled:bg-neutral-800 disabled:text-neutral-400 text-white rounded-lg text-xs sm:text-sm font-semibold cursor-pointer transition-colors"
+            >
+              {localApiSaving ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+              <span>{isFa ? 'ذخیره' : 'Save'}</span>
+            </button>
           </div>
-        )}
+        </div>
 
         {/* 4 Diagnostic Tiles */}
         {localApiStatus && (
@@ -781,8 +868,10 @@ export const TelegramBotManager: React.FC<TelegramBotManagerProps> = ({ token, l
               </div>
               <div className="text-[11px] text-gray-500 dark:text-neutral-500 truncate">
                 {localApiStatus.hasApiCredentials
-                  ? (isFa ? 'آماده استارت خودکار در entrypoint' : 'Ready for entrypoint startup')
-                  : (isFa ? 'از my.telegram.org در Railway ست کنید' : 'Set in Railway env vars')}
+                  ? (localApiStatus.credentialsSource === 'file'
+                    ? (isFa ? 'ذخیره‌شده و آماده استارت خودکار' : 'Saved & ready for auto-start')
+                    : (isFa ? 'تنظیم‌شده از متغیر محیطی' : 'Configured via env vars'))
+                  : (isFa ? 'از my.telegram.org وارد و ذخیره کنید' : 'Enter from my.telegram.org & save')}
               </div>
             </div>
 

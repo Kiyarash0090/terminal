@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { Language, ThemeMode, User } from '../types';
 import { translations } from '../locales/translations';
 import { useAppActiveState } from '../hooks/useAppActiveState';
+import { IOSPortal, IOS_SPRING_SHEET } from './IOSGlass';
 
 const avatarImg = '/terminal_avatar.jpg';
 
@@ -111,7 +112,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   return (
     <>
-      <header className="sticky top-0 z-30 h-13 sm:h-14 md:h-15 border-b border-neutral-200/80 dark:border-white/5 bg-white/95 dark:bg-[#09090b]/90 backdrop-blur-md px-3 sm:px-4 md:px-6 flex items-center justify-between transition-colors">
+      <header className="sticky top-0 z-40 h-13 sm:h-14 md:h-15 ios-glass-navbar px-3 sm:px-4 md:px-6 flex items-center justify-between transition-colors">
         {/* Left Side: Brand Logo & Title */}
         <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
           <div className="h-8 w-8 sm:h-9 sm:w-9 rounded-xl overflow-hidden border border-emerald-500/25 shadow-xs bg-neutral-900 shrink-0">
@@ -128,11 +129,11 @@ export const Navbar: React.FC<NavbarProps> = ({
         </div>
 
         {/* Right Side: Minimal Action Toolbar */}
-        <div className="flex items-center gap-1.5 sm:gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {/* Telegram Bot Button */}
           <button
             onClick={onOpenTelegramBot}
-            className="px-2.5 py-1.5 text-sky-600 dark:text-sky-400 rounded-lg sm:rounded-xl bg-sky-500/10 hover:bg-sky-500/15 dark:bg-sky-500/10 dark:hover:bg-sky-500/20 border border-sky-500/25 transition-all flex items-center gap-1.5 cursor-pointer active:scale-95 text-xs font-semibold"
+            className="px-2.5 py-1.5 text-[#495c29] dark:text-[#bfd485] rounded-xl bg-[#6b7f3e]/12 hover:bg-[#6b7f3e]/22 border border-[#6b7f3e]/32 shadow-[inset_0_1px_0_rgba(255,255,250,0.22)] transition-all flex items-center gap-1.5 cursor-pointer active:scale-95 text-xs font-semibold"
             title={
               lang === 'fa' 
                 ? `مدیریت ربات تلگرام - وضعیت: ${botRunning ? 'روشن (فعال)' : 'خاموش'}` 
@@ -140,7 +141,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             }
           >
             <div className="relative flex items-center justify-center">
-              <Bot className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-sky-500 shrink-0" />
+              <Bot className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-[#5e7334] dark:text-[#b4ca78] shrink-0" />
               <span 
                 className={`absolute -top-0.5 -right-0.5 h-1.5 w-1.5 rounded-full ring-2 ring-white dark:ring-[#09090b] ${
                   botRunning ? 'bg-emerald-500 animate-pulse' : 'bg-neutral-400 dark:bg-neutral-600'
@@ -160,7 +161,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           {/* Theme Toggle (Desktop) */}
           <button
             onClick={onToggleTheme}
-            className="hidden md:flex p-1.5 sm:p-2 rounded-lg sm:rounded-xl border border-neutral-200 dark:border-white/10 bg-neutral-100 dark:bg-white/5 hover:bg-neutral-200/80 dark:hover:bg-white/10 transition-all text-neutral-700 dark:text-neutral-200 cursor-pointer active:scale-95"
+            className="hidden md:flex p-1.5 sm:p-2 rounded-xl ios-glass-pill hover:brightness-110 transition-all text-neutral-700 dark:text-neutral-200 cursor-pointer active:scale-95"
             title={t.themeToggle}
           >
             {theme === 'dark' ? <Sun className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-amber-400" /> : <Moon className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-slate-700" />}
@@ -169,7 +170,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           {/* Language Toggle (Desktop) */}
           <button
             onClick={onToggleLang}
-            className="hidden md:flex px-2.5 py-1.5 text-xs font-medium rounded-lg sm:rounded-xl border border-neutral-200 dark:border-white/10 bg-neutral-100 dark:bg-white/5 hover:bg-neutral-200/80 dark:hover:bg-white/10 transition-all items-center gap-1.5 text-neutral-700 dark:text-neutral-200 cursor-pointer active:scale-95"
+            className="hidden md:flex px-2.5 py-1.5 text-xs font-medium rounded-xl ios-glass-pill hover:brightness-110 transition-all items-center gap-1.5 text-neutral-700 dark:text-neutral-200 cursor-pointer active:scale-95"
             title={t.langToggle}
           >
             <Languages className="h-3.5 w-3.5 text-neutral-500 dark:text-neutral-400" />
@@ -178,14 +179,14 @@ export const Navbar: React.FC<NavbarProps> = ({
 
           {/* User Profile Dropdown (Desktop) */}
           {user && (
-            <div className="relative hidden md:block" ref={profileDropdownRef}>
+            <div className="relative hidden md:block shrink-0" ref={profileDropdownRef}>
               <button
                 type="button"
                 onClick={() => setIsProfileDropdownOpen(prev => !prev)}
-                className={`flex items-center gap-2 px-2.5 py-1.5 rounded-xl border transition-all cursor-pointer active:scale-95 ${
+                className={`flex items-center gap-2 px-2.5 py-1.5 rounded-xl ios-glass-pill transition-all cursor-pointer active:scale-95 ${
                   isProfileDropdownOpen
-                    ? 'bg-neutral-100 dark:bg-white/10 border-neutral-300 dark:border-white/20 shadow-xs'
-                    : 'bg-neutral-100/80 hover:bg-neutral-200/80 dark:bg-white/5 dark:hover:bg-white/10 border-neutral-200 dark:border-white/10'
+                    ? 'ring-2 ring-[#7a9246]/45'
+                    : 'hover:brightness-110'
                 }`}
                 title={lang === 'fa' ? 'پروفایل کاربری و تنظیمات' : 'User Profile & Settings'}
               >
@@ -205,13 +206,13 @@ export const Navbar: React.FC<NavbarProps> = ({
                     initial={{ opacity: 0, y: 8, scale: 0.96 }}
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, y: 8, scale: 0.96 }}
-                    transition={{ duration: 0.15 }}
-                    className={`absolute z-50 mt-2 w-64 rounded-2xl bg-white dark:bg-[#141417] border border-neutral-200 dark:border-white/10 shadow-2xl p-2 ${
+                    transition={IOS_SPRING_SHEET}
+                    className={`absolute top-full z-50 mt-2 w-64 rounded-[22px] ios-glass-sheet ios-specular p-2 ${
                       isRtl ? 'left-0' : 'right-0'
                     }`}
                   >
                     {/* User Header Info Card */}
-                    <div className="p-3 bg-neutral-50 dark:bg-white/5 rounded-xl border border-neutral-100 dark:border-white/5 mb-1.5 flex items-center gap-3">
+                    <div className="relative z-10 p-3 ios-glass-inset rounded-2xl mb-1.5 flex items-center gap-3">
                       <div className="h-10 w-10 rounded-xl bg-gradient-to-tr from-emerald-500/20 to-teal-500/20 border border-emerald-500/30 flex items-center justify-center text-emerald-500 font-bold shrink-0 shadow-2xs">
                         <UserIcon className="h-5 w-5" />
                       </div>
@@ -313,7 +314,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           <motion.button
             whileTap={{ scale: 0.9 }}
             onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-            className="flex md:hidden p-2 rounded-lg sm:rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-100 dark:bg-neutral-800 text-neutral-800 dark:text-neutral-200 hover:bg-neutral-200 dark:hover:bg-neutral-700 transition cursor-pointer"
+            className="flex md:hidden p-2 rounded-xl ios-glass-pill text-neutral-800 dark:text-neutral-200 hover:brightness-110 transition cursor-pointer"
             aria-label="منوی دسترسی سریع"
           >
             <AnimatePresence mode="wait" initial={false}>
@@ -331,7 +332,8 @@ export const Navbar: React.FC<NavbarProps> = ({
         </div>
       </header>
 
-      {/* Mobile Drawer Backdrop & Slide-Over Panel */}
+      {/* Mobile Drawer Backdrop & Slide-Over Panel (Rendered via Portal) */}
+      <IOSPortal>
       <AnimatePresence>
         {isMobileMenuOpen && (
           <div className="fixed inset-0 z-50 md:hidden">
@@ -340,8 +342,8 @@ export const Navbar: React.FC<NavbarProps> = ({
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              transition={{ duration: 0.2 }}
-              className="fixed inset-0 bg-black/60 backdrop-blur-sm"
+              transition={{ duration: 0.22 }}
+              className="fixed inset-0 bg-black/45 backdrop-blur-xs"
               onClick={() => setIsMobileMenuOpen(false)}
             />
 
@@ -350,10 +352,10 @@ export const Navbar: React.FC<NavbarProps> = ({
               initial={{ x: slideInitialX }}
               animate={{ x: 0 }}
               exit={{ x: slideInitialX }}
-              transition={{ type: 'spring', damping: 28, stiffness: 320 }}
+              transition={IOS_SPRING_SHEET}
               dir={isRtl ? 'rtl' : 'ltr'}
-              className={`fixed top-0 bottom-0 z-50 w-72 sm:w-80 max-w-[85vw] h-full bg-white dark:bg-[#121215] shadow-2xl flex flex-col justify-between p-4 sm:p-5 ${
-                isRtl ? 'left-0 border-r border-neutral-200 dark:border-neutral-800/80' : 'right-0 border-l border-neutral-200 dark:border-neutral-800/80'
+              className={`fixed top-2 bottom-2 z-50 w-72 sm:w-80 max-w-[85vw] ios-glass-sheet ios-specular rounded-[28px] flex flex-col justify-between p-4 sm:p-5 ${
+                isRtl ? 'left-2' : 'right-2'
               }`}
             >
               {/* Top Bar inside Drawer */}
@@ -473,6 +475,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
         )}
       </AnimatePresence>
+      </IOSPortal>
     </>
   );
 };

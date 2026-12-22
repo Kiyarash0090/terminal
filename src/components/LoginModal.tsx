@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { Server, Lock, User as UserIcon, ArrowRight, ShieldCheck, Eye, EyeOff, Sparkles, KeyRound, Cloud } from 'lucide-react';
 import { Language, User } from '../types';
 import { translations } from '../locales/translations';
@@ -137,12 +138,17 @@ export const LoginModal: React.FC<LoginModalProps> = ({ lang, onLoginSuccess }) 
   if (checkingStatus) {
     return (
       <div className="min-h-screen flex items-center justify-center p-4">
-        <div className="bg-white dark:bg-[#121214] rounded-3xl border border-neutral-200 dark:border-white/10 p-8 shadow-2xl flex flex-col items-center gap-3">
+        <motion.div
+          initial={{ opacity: 0, scale: 0.94 }}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+          className="ios-glass-sheet ios-specular rounded-[28px] p-8 flex flex-col items-center gap-3"
+        >
           <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500"></div>
           <span className="text-xs text-neutral-500 dark:text-neutral-400 font-medium">
             {isFa ? 'در حال بررسی وضعیت امنیت پنل...' : 'Checking security setup status...'}
           </span>
-        </div>
+        </motion.div>
       </div>
     );
   }
@@ -151,12 +157,22 @@ export const LoginModal: React.FC<LoginModalProps> = ({ lang, onLoginSuccess }) 
   if (isFirstRun) {
     return (
       <div className="min-h-screen flex items-center justify-center p-4" dir={isFa ? 'rtl' : 'ltr'}>
-        <div className="bg-white dark:bg-[#121214] rounded-3xl border border-neutral-200 dark:border-white/10 w-full max-w-md p-6 sm:p-8 shadow-2xl space-y-6">
+        <motion.div
+          initial={{ opacity: 0, y: 20, scale: 0.96 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{ type: 'spring', stiffness: 360, damping: 30 }}
+          className="ios-glass-sheet ios-specular rounded-[30px] w-full max-w-md p-6 sm:p-8 space-y-6"
+        >
           {/* Header */}
           <div className="text-center space-y-2.5">
-            <div className="h-14 w-14 rounded-2xl bg-gradient-to-tr from-emerald-600 via-teal-500 to-cyan-500 text-white flex items-center justify-center mx-auto shadow-xl shadow-emerald-500/25">
+            <motion.div
+              initial={{ scale: 0.7, rotate: -10, opacity: 0 }}
+              animate={{ scale: 1, rotate: 0, opacity: 1 }}
+              transition={{ type: 'spring', stiffness: 400, damping: 22, delay: 0.08 }}
+              className="h-14 w-14 rounded-2xl bg-gradient-to-tr from-emerald-600 via-teal-500 to-cyan-500 text-white flex items-center justify-center mx-auto shadow-xl shadow-emerald-500/25"
+            >
               <ShieldCheck className="h-7 w-7" />
-            </div>
+            </motion.div>
             <div>
               <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 text-[11px] font-semibold mb-1.5">
                 <Sparkles className="h-3.5 w-3.5" />
@@ -172,11 +188,20 @@ export const LoginModal: React.FC<LoginModalProps> = ({ lang, onLoginSuccess }) 
           </div>
 
           {/* Error Message */}
-          {error && (
-            <div className="p-3.5 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs font-medium text-center">
-              {error}
-            </div>
-          )}
+          <AnimatePresence>
+            {error && (
+              <motion.div
+                key="setup-error"
+                initial={{ opacity: 0, y: -6, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -6, scale: 0.98 }}
+                transition={{ duration: 0.2 }}
+                className="p-3.5 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs font-medium text-center"
+              >
+                {error}
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           {/* Form */}
           <form onSubmit={handleInitialSetup} className="space-y-4">
@@ -192,7 +217,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ lang, onLoginSuccess }) 
                   onChange={(e) => setUsername(e.target.value)}
                   placeholder="admin"
                   required
-                  className="w-full pl-10 pr-4 rtl:pl-4 rtl:pr-10 py-2.5 rounded-2xl border border-neutral-300 dark:border-white/10 bg-neutral-50 dark:bg-white/5 text-sm text-neutral-900 dark:text-white font-medium focus:ring-2 focus:ring-emerald-500 outline-none transition"
+                  className="w-full pl-10 pr-4 rtl:pl-4 rtl:pr-10 py-2.5 rounded-2xl ios-glass-input text-sm text-neutral-900 dark:text-white font-medium outline-none"
                 />
               </div>
             </div>
@@ -211,7 +236,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ lang, onLoginSuccess }) 
                   required
                   minLength={6}
                   autoFocus
-                  className="w-full pl-10 pr-10 rtl:pl-10 rtl:pr-10 py-2.5 rounded-2xl border border-neutral-300 dark:border-white/10 bg-neutral-50 dark:bg-white/5 text-sm text-neutral-900 dark:text-white font-medium focus:ring-2 focus:ring-emerald-500 outline-none transition"
+                  className="w-full pl-10 pr-10 rtl:pl-10 rtl:pr-10 py-2.5 rounded-2xl ios-glass-input text-sm text-neutral-900 dark:text-white font-medium outline-none"
                 />
                 <button
                   type="button"
@@ -236,7 +261,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ lang, onLoginSuccess }) 
                   placeholder={isFa ? 'تکرار مجدد رمز عبور...' : 'Re-enter password...'}
                   required
                   minLength={6}
-                  className="w-full pl-10 pr-10 rtl:pl-10 rtl:pr-10 py-2.5 rounded-2xl border border-neutral-300 dark:border-white/10 bg-neutral-50 dark:bg-white/5 text-sm text-neutral-900 dark:text-white font-medium focus:ring-2 focus:ring-emerald-500 outline-none transition"
+                  className="w-full pl-10 pr-10 rtl:pl-10 rtl:pr-10 py-2.5 rounded-2xl ios-glass-input text-sm text-neutral-900 dark:text-white font-medium outline-none"
                 />
                 <button
                   type="button"
@@ -266,7 +291,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ lang, onLoginSuccess }) 
                   value={railwayApiToken}
                   onChange={(e) => setRailwayApiToken(e.target.value)}
                   placeholder={isFa ? 'Account Token (e.g. a1b2c3d4-...)' : 'Railway Account Token (Optional)'}
-                  className="w-full pl-10 pr-10 py-2.5 rounded-2xl border border-neutral-300 dark:border-white/10 bg-neutral-50 dark:bg-white/5 text-xs font-mono text-neutral-900 dark:text-white focus:ring-2 focus:ring-purple-500 outline-none transition"
+                  className="w-full pl-10 pr-10 py-2.5 rounded-2xl ios-glass-input text-xs font-mono text-neutral-900 dark:text-white outline-none"
                 />
                 <button
                   type="button"
@@ -283,16 +308,18 @@ export const LoginModal: React.FC<LoginModalProps> = ({ lang, onLoginSuccess }) 
               </p>
             </div>
 
-            <button
+            <motion.button
               type="submit"
               disabled={loading}
+              whileHover={{ scale: 1.015 }}
+              whileTap={{ scale: 0.97 }}
               className="w-full py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow-xl shadow-emerald-600/25 transition cursor-pointer flex items-center justify-center gap-2 mt-2"
             >
               <span>{loading ? (isFa ? 'در حال راه‌اندازی و ورود...' : 'Setting up...') : t.initialSetupSubmit}</span>
               <ArrowRight className="h-4 w-4 rtl:rotate-180" />
-            </button>
+            </motion.button>
           </form>
-        </div>
+        </motion.div>
       </div>
     );
   }
@@ -300,22 +327,41 @@ export const LoginModal: React.FC<LoginModalProps> = ({ lang, onLoginSuccess }) 
   // STANDARD LOGIN SCREEN (For already configured servers)
   return (
     <div className="min-h-screen flex items-center justify-center p-4" dir={isFa ? 'rtl' : 'ltr'}>
-      <div className="bg-white dark:bg-[#121214] rounded-3xl border border-neutral-200 dark:border-white/10 w-full max-w-md p-6 sm:p-8 shadow-2xl space-y-6">
+      <motion.div
+        initial={{ opacity: 0, y: 20, scale: 0.96 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ type: 'spring', stiffness: 360, damping: 30 }}
+        className="ios-glass-sheet ios-specular rounded-[30px] w-full max-w-md p-6 sm:p-8 space-y-6"
+      >
         {/* App Logo & Header */}
         <div className="text-center space-y-2">
-          <div className="h-14 w-14 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center mx-auto shadow-xl shadow-blue-500/20">
+          <motion.div
+            initial={{ scale: 0.7, rotate: -10, opacity: 0 }}
+            animate={{ scale: 1, rotate: 0, opacity: 1 }}
+            transition={{ type: 'spring', stiffness: 400, damping: 22, delay: 0.08 }}
+            className="h-14 w-14 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center mx-auto shadow-xl shadow-blue-500/20"
+          >
             <Server className="h-7 w-7" />
-          </div>
+          </motion.div>
           <h2 className="text-2xl font-bold text-neutral-900 dark:text-white">{t.appTitle}</h2>
           <p className="text-xs text-neutral-500 dark:text-neutral-400">{t.login}</p>
         </div>
 
         {/* Error Feedback */}
-        {error && (
-          <div className="p-3.5 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs font-medium text-center">
-            {error}
-          </div>
-        )}
+        <AnimatePresence>
+          {error && (
+            <motion.div
+              key="login-error"
+              initial={{ opacity: 0, y: -6, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -6, scale: 0.98 }}
+              transition={{ duration: 0.2 }}
+              className="p-3.5 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs font-medium text-center"
+            >
+              {error}
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {/* Standard Login Form */}
         <form onSubmit={handleStandardLogin} className="space-y-4">
@@ -331,7 +377,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ lang, onLoginSuccess }) 
                 onChange={(e) => setUsername(e.target.value)}
                 required
                 autoFocus
-                className="w-full pl-10 pr-4 rtl:pl-4 rtl:pr-10 py-2.5 rounded-2xl border border-neutral-300 dark:border-white/10 bg-neutral-50 dark:bg-white/5 text-sm text-neutral-900 dark:text-white font-medium focus:ring-2 focus:ring-blue-500 outline-none transition"
+                className="w-full pl-10 pr-4 rtl:pl-4 rtl:pr-10 py-2.5 rounded-2xl ios-glass-input text-sm text-neutral-900 dark:text-white font-medium outline-none"
               />
             </div>
           </div>
@@ -347,7 +393,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ lang, onLoginSuccess }) 
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required
-                className="w-full pl-10 pr-10 rtl:pl-10 rtl:pr-10 py-2.5 rounded-2xl border border-neutral-300 dark:border-white/10 bg-neutral-50 dark:bg-white/5 text-sm text-neutral-900 dark:text-white font-medium focus:ring-2 focus:ring-blue-500 outline-none transition"
+                className="w-full pl-10 pr-10 rtl:pl-10 rtl:pr-10 py-2.5 rounded-2xl ios-glass-input text-sm text-neutral-900 dark:text-white font-medium outline-none"
               />
               <button
                 type="button"
@@ -359,16 +405,18 @@ export const LoginModal: React.FC<LoginModalProps> = ({ lang, onLoginSuccess }) 
             </div>
           </div>
 
-          <button
+          <motion.button
             type="submit"
             disabled={loading}
+            whileHover={{ scale: 1.015 }}
+            whileTap={{ scale: 0.97 }}
             className="w-full py-3 rounded-2xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-sm shadow-xl shadow-blue-500/25 transition cursor-pointer flex items-center justify-center gap-2 mt-2"
           >
             <span>{loading ? (isFa ? 'در حال بررسی اطلاعات...' : 'Authenticating...') : t.loginSubmit}</span>
             <ArrowRight className="h-4 w-4 rtl:rotate-180" />
-          </button>
+          </motion.button>
         </form>
-      </div>
+      </motion.div>
     </div>
   );
 };

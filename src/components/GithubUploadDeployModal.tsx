@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { UploadCloud, File, Folder, X, Check, ArrowRight, GitCommit, Github, Shield, RotateCcw } from 'lucide-react';
 import { Language } from '../types';
 import { translations } from '../locales/translations';
@@ -90,8 +91,6 @@ export const GithubUploadDeployModal: React.FC<GithubUploadDeployModalProps> = (
       setStagedFiles([]);
     }
   }, [isOpen, defaultPath, initialTaskName, initialCommand]);
-
-  if (!isOpen) return null;
 
   const handleFilesAdded = (incomingFiles: FileList | File[]) => {
     const newFiles: StagedFile[] = Array.from(incomingFiles).map(file => ({
@@ -239,8 +238,26 @@ export const GithubUploadDeployModal: React.FC<GithubUploadDeployModalProps> = (
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-[#0d1117] border border-neutral-700 rounded-2xl w-full max-w-4xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden text-neutral-200">
+    <AnimatePresence>
+      {isOpen && (
+        <motion.div
+          key="github-deploy-backdrop"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.2 }}
+          onClick={onClose}
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <motion.div
+            key="github-deploy-dialog"
+            initial={{ opacity: 0, scale: 0.94, y: 14 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: 8 }}
+            transition={{ type: 'spring', stiffness: 400, damping: 30 }}
+            onClick={(e) => e.stopPropagation()}
+            className="ios-glass-dark-sheet ios-specular rounded-[26px] w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden text-neutral-200"
+          >
         
         {/* Header */}
         <div className="px-6 py-4 bg-[#161b22] border-b border-neutral-800 flex items-center justify-between">
@@ -573,7 +590,9 @@ export const GithubUploadDeployModal: React.FC<GithubUploadDeployModalProps> = (
           </button>
         </div>
 
-      </div>
-    </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 };

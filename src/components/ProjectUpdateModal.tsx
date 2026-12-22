@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { UploadCloud, File, Folder, X, Check, ArrowRight, Github, RefreshCw, Shield, RotateCcw } from 'lucide-react';
 import { Language, BackgroundTask } from '../types';
 import { translations } from '../locales/translations';
@@ -49,8 +50,6 @@ export const ProjectUpdateModal: React.FC<ProjectUpdateModalProps> = ({
       setAutoRestartOnCrash(task?.autoRestartOnCrash !== false);
     }
   }, [isOpen, task]);
-
-  if (!isOpen || !task) return null;
 
   const handleFilesAdded = (incomingFiles: FileList | File[]) => {
     const newFiles: StagedFile[] = Array.from(incomingFiles).map(file => ({
@@ -129,6 +128,7 @@ export const ProjectUpdateModal: React.FC<ProjectUpdateModalProps> = ({
   };
 
   const handleUpdate = async () => {
+    if (!task) return;
     if (sourceType === 'files' && stagedFiles.length === 0) {
       alert(lang === 'fa' ? 'لطفاً حداقل یک فایل یا پوشه انتخاب کنید.' : 'Please select at least one file or folder.');
       return;
@@ -196,12 +196,28 @@ export const ProjectUpdateModal: React.FC<ProjectUpdateModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#090d16]/80 backdrop-blur-md flex items-center justify-center p-4">
-      <div 
-        id="project-updater-modal"
-        className="bg-[#0d1117] border border-neutral-800 rounded-2xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden text-neutral-200"
-        dir={lang === 'fa' ? 'rtl' : 'ltr'}
-      >
+    <AnimatePresence>
+      {isOpen && task && (
+        <motion.div
+          key="project-update-backdrop"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.2 }}
+          onClick={onClose}
+          className="fixed inset-0 z-50 bg-[#090d16]/80 backdrop-blur-md flex items-center justify-center p-4"
+        >
+          <motion.div
+            key="project-update-dialog"
+            id="project-updater-modal"
+            initial={{ opacity: 0, scale: 0.94, y: 14 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: 8 }}
+            transition={{ type: 'spring', stiffness: 400, damping: 30 }}
+            onClick={(e) => e.stopPropagation()}
+            className="ios-glass-dark-sheet ios-specular rounded-[26px] w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden text-neutral-200"
+            dir={lang === 'fa' ? 'rtl' : 'ltr'}
+          >
         {/* Modal Header */}
         <div className="p-5 border-b border-neutral-800 flex items-center justify-between bg-[#161b22]">
           <div className="flex items-center gap-3">
@@ -502,7 +518,9 @@ export const ProjectUpdateModal: React.FC<ProjectUpdateModalProps> = ({
             </button>
           </div>
         </div>
-      </div>
-    </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 };

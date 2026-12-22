@@ -1,7 +1,9 @@
 import React, { useEffect } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { X, Bot, Send } from 'lucide-react';
 import { Language } from '../types';
 import { TelegramBotManager } from './TelegramBotManager';
+import { IOSPortal, IOS_SPRING_SHEET } from './IOSGlass';
 
 interface TelegramBotModalProps {
   isOpen: boolean;
@@ -29,15 +31,30 @@ export const TelegramBotModal: React.FC<TelegramBotModalProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
-  if (!isOpen) return null;
-
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/70 backdrop-blur-md animate-fadeIn">
-      {/* Modal Dialog Container */}
-      <div 
-        className="bg-white dark:bg-[#121214] border border-neutral-200 dark:border-white/15 rounded-2xl sm:rounded-3xl shadow-2xl w-full max-w-5xl max-h-[92vh] sm:max-h-[88vh] flex flex-col overflow-hidden transition-all duration-200"
-        dir={isFa ? 'rtl' : 'ltr'}
-      >
+    <IOSPortal>
+    <AnimatePresence>
+      {isOpen && (
+        <motion.div
+          key="telegram-backdrop"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.22 }}
+          onClick={onClose}
+          className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/50 backdrop-blur-sm"
+        >
+          {/* Modal Dialog Container */}
+          <motion.div
+            key="telegram-dialog"
+            initial={{ opacity: 0, scale: 0.95, y: 18 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: 12 }}
+            transition={IOS_SPRING_SHEET}
+            onClick={(e) => e.stopPropagation()}
+            className="ios-glass-thick ios-specular rounded-[28px] w-full max-w-5xl max-h-[92vh] sm:max-h-[88vh] flex flex-col overflow-hidden"
+            dir={isFa ? 'rtl' : 'ltr'}
+          >
         {/* Modal Header */}
         <div className="px-4 sm:px-6 py-3 sm:py-4 border-b border-neutral-200 dark:border-white/10 flex items-center justify-between bg-sky-500/5 dark:bg-sky-500/10 shrink-0">
           <div className="flex items-center gap-2.5 sm:gap-3">
@@ -88,7 +105,10 @@ export const TelegramBotModal: React.FC<TelegramBotModalProps> = ({
             {isFa ? 'بستن پنجره' : 'Close Window'}
           </button>
         </div>
-      </div>
-    </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+    </IOSPortal>
   );
 };

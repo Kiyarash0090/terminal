@@ -2,33 +2,595 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Custom Modern & Elegant Scrollbar Styles */
+/* ==========================================================================
+   iOS Liquid Glass Design System Tokens & Material Tiers
+   Adaptive light (default) & dark (.dark / [data-theme="dark"])
+   ========================================================================== */
+
+:root {
+  --ios-ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
+
+  /* Light mode — White / Olive / Swamp-Moss Liquid Glass */
+  --ios-canvas-bg: #f2f3ec;
+  --ios-glass-pill-bg: rgba(255, 255, 250, 0.62);
+  --ios-glass-card-bg: rgba(255, 255, 250, 0.56);
+  --ios-glass-sheet-bg: rgba(255, 255, 251, 0.72);
+  --ios-glass-chrome-bg: rgba(248, 249, 243, 0.68);
+  --ios-glass-thick-bg: rgba(255, 255, 251, 0.82);
+  --ios-glass-input-bg: rgba(255, 255, 250, 0.58);
+  --ios-glass-subtle-bg: rgba(98, 114, 62, 0.06);
+
+  --ios-rim-light: rgba(255, 255, 250, 0.94);
+  --ios-rim-subtle: rgba(110, 122, 82, 0.18);
+  --ios-rim-outer: rgba(42, 50, 28, 0.09);
+  --ios-rim-strong: rgba(255, 255, 252, 0.98);
+
+  --ios-inner-sheen: inset 0 1px 0 0 rgba(255, 255, 252, 0.95),
+                     inset 0 -1px 0 0 rgba(56, 68, 36, 0.07);
+  --ios-inner-sheen-soft: inset 0 1px 0 0 rgba(255, 255, 252, 0.84),
+                          inset 0 -1px 0 0 rgba(56, 68, 36, 0.05);
+
+  --ios-shadow-float: 0 22px 48px -14px rgba(34, 42, 22, 0.18),
+                      0 2px 8px rgba(34, 42, 22, 0.06),
+                      0 0 0 1px var(--ios-rim-outer);
+  --ios-shadow-card: 0 14px 36px -14px rgba(34, 42, 22, 0.13),
+                     0 1px 4px rgba(34, 42, 22, 0.05),
+                     0 0 0 1px var(--ios-rim-outer);
+  --ios-shadow-pill: 0 8px 22px -8px rgba(34, 42, 22, 0.14),
+                     0 1px 3px rgba(34, 42, 22, 0.05);
+
+  --ios-label-primary: rgba(24, 28, 18, 0.94);
+  --ios-label-secondary: rgba(68, 76, 52, 0.78);
+  --ios-separator: rgba(74, 88, 48, 0.13);
+
+  --ios-specular-top: rgba(255, 255, 250, 0.65);
+  --ios-specular-mid: rgba(255, 255, 250, 0.16);
+}
+
+.dark,
+[data-theme="dark"] {
+  /* Dark mode — Obsidian Black / Olive / Swamp-Moss Liquid Glass */
+  --ios-canvas-bg: #080a07;
+  --ios-glass-pill-bg: rgba(154, 168, 114, 0.10);
+  --ios-glass-card-bg: rgba(18, 22, 15, 0.50);
+  --ios-glass-sheet-bg: rgba(16, 20, 13, 0.70);
+  --ios-glass-chrome-bg: rgba(12, 15, 10, 0.62);
+  --ios-glass-thick-bg: rgba(14, 18, 12, 0.76);
+  --ios-glass-input-bg: rgba(180, 194, 140, 0.06);
+  --ios-glass-subtle-bg: rgba(160, 174, 120, 0.05);
+
+  --ios-rim-light: rgba(206, 218, 172, 0.28);
+  --ios-rim-subtle: rgba(184, 198, 148, 0.16);
+  --ios-rim-outer: rgba(0, 0, 0, 0.45);
+  --ios-rim-strong: rgba(218, 228, 186, 0.40);
+
+  --ios-inner-sheen: inset 0 1px 0 0 rgba(214, 226, 180, 0.24),
+                     inset 0 -1px 0 0 rgba(255, 255, 255, 0.04);
+  --ios-inner-sheen-soft: inset 0 1px 0 0 rgba(204, 216, 170, 0.16),
+                          inset 0 -1px 0 0 rgba(255, 255, 255, 0.03);
+
+  --ios-shadow-float: 0 26px 56px -14px rgba(0, 0, 0, 0.74),
+                      0 4px 14px rgba(0, 0, 0, 0.42);
+  --ios-shadow-card: 0 18px 42px -16px rgba(0, 0, 0, 0.64),
+                     0 2px 8px rgba(0, 0, 0, 0.32);
+  --ios-shadow-pill: 0 10px 24px -10px rgba(0, 0, 0, 0.56),
+                     0 1px 4px rgba(0, 0, 0, 0.30);
+
+  --ios-label-primary: rgba(244, 246, 238, 0.96);
+  --ios-label-secondary: rgba(196, 204, 178, 0.72);
+  --ios-separator: rgba(186, 198, 152, 0.13);
+
+  --ios-specular-top: rgba(220, 232, 188, 0.14);
+  --ios-specular-mid: rgba(180, 196, 142, 0.025);
+}
+
+html,
+body {
+  background-color: var(--ios-canvas-bg);
+}
+
+/* ==========================================================================
+   Pure-CSS Ambient Wallpaper — Olive / Swamp-Moss / Obsidian & Ivory
+   ========================================================================== */
+.ios-wallpaper {
+  position: fixed;
+  inset: 0;
+  z-index: -10;
+  overflow: hidden;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 78% 58% at 14% 10%, rgba(124, 142, 72, 0.24), transparent 64%),
+    radial-gradient(ellipse 68% 56% at 88% 18%, rgba(82, 108, 62, 0.22), transparent 65%),
+    radial-gradient(ellipse 64% 52% at 22% 92%, rgba(154, 148, 86, 0.18), transparent 68%),
+    radial-gradient(ellipse 66% 54% at 84% 86%, rgba(86, 114, 68, 0.18), transparent 66%),
+    linear-gradient(145deg, #f5f6f1 0%, #eff1e7 50%, #e9ecde 100%);
+  transition: background 0.45s ease;
+}
+
+.dark .ios-wallpaper,
+[data-theme="dark"] .ios-wallpaper {
+  background:
+    radial-gradient(ellipse 76% 58% at 14% 8%, rgba(102, 118, 54, 0.30), transparent 62%),
+    radial-gradient(ellipse 70% 56% at 88% 16%, rgba(56, 78, 42, 0.34), transparent 62%),
+    radial-gradient(ellipse 62% 52% at 20% 94%, rgba(118, 114, 54, 0.16), transparent 66%),
+    radial-gradient(ellipse 66% 56% at 84% 86%, rgba(44, 68, 36, 0.28), transparent 64%),
+    linear-gradient(145deg, #070906 0%, #0d110a 50%, #060805 100%);
+}
+
+.ios-orb {
+  position: absolute;
+  border-radius: 9999px;
+  will-change: transform;
+  pointer-events: none;
+}
+
+.ios-orb-sky {
+  top: -120px;
+  left: -100px;
+  width: 560px;
+  height: 560px;
+  background: radial-gradient(circle, rgba(132, 148, 78, 0.32) 0%, rgba(108, 126, 62, 0.12) 46%, transparent 72%);
+  filter: blur(65px);
+}
+
+.dark .ios-orb-sky,
+[data-theme="dark"] .ios-orb-sky {
+  background: radial-gradient(circle, rgba(107, 126, 52, 0.32) 0%, rgba(74, 92, 42, 0.12) 45%, transparent 72%);
+}
+
+.ios-orb-indigo {
+  top: 12%;
+  right: -120px;
+  width: 580px;
+  height: 580px;
+  background: radial-gradient(circle, rgba(84, 110, 62, 0.26) 0%, rgba(114, 134, 78, 0.10) 46%, transparent 72%);
+  filter: blur(70px);
+}
+
+.dark .ios-orb-indigo,
+[data-theme="dark"] .ios-orb-indigo {
+  background: radial-gradient(circle, rgba(58, 82, 42, 0.34) 0%, rgba(42, 62, 34, 0.14) 45%, transparent 72%);
+}
+
+.ios-orb-amber {
+  bottom: -140px;
+  left: 20%;
+  width: 500px;
+  height: 500px;
+  background: radial-gradient(circle, rgba(162, 154, 90, 0.26) 0%, rgba(132, 128, 74, 0.10) 46%, transparent 72%);
+  filter: blur(70px);
+}
+
+.dark .ios-orb-amber,
+[data-theme="dark"] .ios-orb-amber {
+  background: radial-gradient(circle, rgba(124, 118, 52, 0.20) 0%, rgba(86, 84, 38, 0.08) 45%, transparent 72%);
+}
+
+.ios-orb-emerald {
+  bottom: -110px;
+  right: -60px;
+  width: 480px;
+  height: 480px;
+  background: radial-gradient(circle, rgba(88, 118, 68, 0.26) 0%, rgba(72, 96, 56, 0.10) 46%, transparent 72%);
+  filter: blur(65px);
+}
+
+.dark .ios-orb-emerald,
+[data-theme="dark"] .ios-orb-emerald {
+  background: radial-gradient(circle, rgba(46, 72, 38, 0.32) 0%, rgba(36, 56, 30, 0.12) 45%, transparent 72%);
+}
+
+.ios-orb-cyan {
+  top: 42%;
+  left: 38%;
+  width: 440px;
+  height: 440px;
+  background: radial-gradient(circle, rgba(138, 154, 91, 0.18) 0%, rgba(112, 130, 72, 0.06) 48%, transparent 74%);
+  filter: blur(75px);
+}
+
+.dark .ios-orb-cyan,
+[data-theme="dark"] .ios-orb-cyan {
+  background: radial-gradient(circle, rgba(85, 107, 47, 0.18) 0%, rgba(56, 74, 36, 0.07) 46%, transparent 74%);
+}
+
+/* Tier 1: UltraThin / Pill (Floating chips, search pills, HUD badges, active thumbs) */
+.ios-glass-pill {
+  background: var(--ios-glass-pill-bg);
+  border: 1px solid var(--ios-rim-light);
+  box-shadow: var(--ios-inner-sheen-soft), var(--ios-shadow-pill);
+  -webkit-backdrop-filter: blur(16px) saturate(190%) contrast(104%);
+  backdrop-filter: blur(16px) saturate(190%) contrast(104%);
+}
+
+/* Tier 2: Frosted Card / Surface (Dashboard cards, sections, workspace containers) */
+.ios-glass-card {
+  background: var(--ios-glass-card-bg);
+  border: 1px solid var(--ios-rim-subtle);
+  box-shadow: var(--ios-inner-sheen), var(--ios-shadow-card);
+  -webkit-backdrop-filter: blur(24px) saturate(195%) contrast(104%);
+  backdrop-filter: blur(24px) saturate(195%) contrast(104%);
+}
+
+/* Tier 3: Thin / Sheet (Action sheets, drawers, popovers, dialogs, login card) */
+.ios-glass-sheet {
+  background: var(--ios-glass-sheet-bg);
+  border: 1px solid var(--ios-rim-light);
+  box-shadow: var(--ios-inner-sheen), var(--ios-shadow-float);
+  -webkit-backdrop-filter: blur(28px) saturate(200%) contrast(105%);
+  backdrop-filter: blur(28px) saturate(200%) contrast(105%);
+}
+
+/* Tier 4: Chrome / Navbar / Sidebar / TabBar */
+.ios-glass-navbar {
+  background: var(--ios-glass-chrome-bg);
+  border-bottom: 1px solid var(--ios-rim-subtle);
+  box-shadow: inset 0 -1px 0 0 rgba(255, 255, 255, 0.08), 0 10px 28px -14px rgba(0, 0, 0, 0.32);
+  -webkit-backdrop-filter: blur(28px) saturate(200%);
+  backdrop-filter: blur(28px) saturate(200%);
+}
+
+.ios-glass-sidebar {
+  background: var(--ios-glass-chrome-bg);
+  border: 1px solid var(--ios-rim-subtle);
+  box-shadow: var(--ios-inner-sheen), var(--ios-shadow-card);
+  -webkit-backdrop-filter: blur(28px) saturate(200%);
+  backdrop-filter: blur(28px) saturate(200%);
+}
+
+.ios-glass-tabbar {
+  background: transparent;
+  pointer-events: none;
+}
+
+.ios-glass-tabbar > * {
+  pointer-events: auto;
+}
+
+/* Frosted sticky table header */
+.ios-glass-thead {
+  background: rgba(246, 247, 240, 0.84);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  backdrop-filter: blur(18px) saturate(150%);
+  border-bottom: 1px solid var(--ios-separator);
+}
+
+.dark .ios-glass-thead,
+[data-theme="dark"] .ios-glass-thead {
+  background: rgba(16, 20, 13, 0.84);
+}
+
+/* Tier 5: Thick / Inspector (Dense panels, context menus, modal shells with forms/logs) */
+.ios-glass-thick {
+  background: var(--ios-glass-thick-bg);
+  border: 1px solid var(--ios-rim-subtle);
+  box-shadow: var(--ios-inner-sheen), var(--ios-shadow-float);
+  -webkit-backdrop-filter: blur(34px) saturate(155%);
+  backdrop-filter: blur(34px) saturate(155%);
+}
+
+/* Always-dark frosted glass sheet (for dark-themed deploy/upload modals) */
+.ios-glass-dark-sheet {
+  background: rgba(14, 18, 12, 0.84);
+  border: 1px solid rgba(196, 210, 158, 0.18);
+  box-shadow: inset 0 1px 0 0 rgba(214, 226, 180, 0.22),
+              inset 0 -1px 0 0 rgba(0, 0, 0, 0.32),
+              0 26px 56px -14px rgba(0, 0, 0, 0.72);
+  -webkit-backdrop-filter: blur(32px) saturate(155%);
+  backdrop-filter: blur(32px) saturate(155%);
+}
+
+/* Subtle inset glass surface (nested inside a glass sheet/card — no extra backdrop-filter to avoid blur storms!) */
+.ios-glass-inset {
+  background: var(--ios-glass-subtle-bg);
+  border: 1px solid var(--ios-rim-subtle);
+  box-shadow: var(--ios-inner-sheen-soft);
+}
+
+/* Glass input field */
+.ios-glass-input {
+  background: var(--ios-glass-input-bg);
+  border: 1px solid var(--ios-rim-subtle);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.10);
+  transition: border-color 0.2s var(--ios-ease-spring), box-shadow 0.2s var(--ios-ease-spring), background-color 0.2s var(--ios-ease-spring);
+}
+
+.ios-glass-input:focus {
+  border-color: rgba(124, 146, 72, 0.62);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.08), 0 0 0 3px rgba(124, 146, 72, 0.20);
+}
+
+/* Specular top sheen overlay (curved glass light reflection).
+   Wrapped in @layer components so Tailwind utilities like absolute, fixed, and overflow-y-auto take precedence. */
+@layer components {
+  .ios-specular {
+    position: relative;
+    overflow: hidden;
+  }
+}
+
+.ios-specular::before {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 44%;
+  background: linear-gradient(
+    180deg,
+    var(--ios-specular-top) 0%,
+    var(--ios-specular-mid) 50%,
+    transparent 100%
+  );
+  border-radius: inherit;
+  z-index: 0;
+}
+
+/* Gentle floating drift for ambient wallpaper orbs */
+@keyframes iosOrbDriftA {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(34px, 24px, 0) scale(1.07);
+  }
+}
+
+@keyframes iosOrbDriftB {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-36px, 22px, 0) scale(0.95);
+  }
+}
+
+@keyframes iosOrbDriftC {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(24px, -28px, 0) scale(1.08);
+  }
+}
+
+.ios-orb-a {
+  animation: iosOrbDriftA 22s ease-in-out infinite;
+}
+
+.ios-orb-b {
+  animation: iosOrbDriftB 26s ease-in-out infinite;
+}
+
+.ios-orb-c {
+  animation: iosOrbDriftC 24s ease-in-out infinite;
+}
+
+/* Fallback for browsers without backdrop-filter */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .ios-glass-pill,
+  .ios-glass-card,
+  .ios-glass-sheet,
+  .ios-glass-navbar,
+  .ios-glass-sidebar,
+  .ios-glass-thick,
+  .ios-glass-thead {
+    background: var(--ios-glass-thick-bg);
+  }
+  .ios-glass-dark-sheet {
+    background: rgba(14, 18, 12, 0.96);
+  }
+}
+
+/* Respect accessibility reduced transparency & reduced motion */
+@media (prefers-reduced-transparency: reduce) {
+  .ios-glass-pill,
+  .ios-glass-card,
+  .ios-glass-sheet,
+  .ios-glass-navbar,
+  .ios-glass-sidebar,
+  .ios-glass-thick,
+  .ios-glass-thead {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--ios-glass-thick-bg);
+  }
+  .ios-glass-dark-sheet {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: rgba(14, 18, 12, 0.96);
+  }
+  .ios-specular::before {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ios-orb-a,
+  .ios-orb-b,
+  .ios-orb-c {
+    animation: none;
+  }
+}
+
+/* ==========================================================================
+   Custom Liquid Glass Scrollbar — Olive / Swamp-Moss (Dark & Light Adaptive)
+   ========================================================================== */
+:root {
+  --ios-scroll-track: rgba(78, 96, 48, 0.09);
+  --ios-scroll-track-border: rgba(78, 96, 48, 0.14);
+  --ios-scroll-thumb-v: linear-gradient(
+    180deg,
+    rgba(116, 138, 66, 0.70) 0%,
+    rgba(72, 94, 46, 0.76) 100%
+  );
+  --ios-scroll-thumb-h: linear-gradient(
+    90deg,
+    rgba(116, 138, 66, 0.70) 0%,
+    rgba(72, 94, 46, 0.76) 100%
+  );
+  --ios-scroll-thumb-hover-v: linear-gradient(
+    180deg,
+    rgba(96, 120, 50, 0.90) 0%,
+    rgba(58, 80, 36, 0.94) 100%
+  );
+  --ios-scroll-thumb-hover-h: linear-gradient(
+    90deg,
+    rgba(96, 120, 50, 0.90) 0%,
+    rgba(58, 80, 36, 0.94) 100%
+  );
+  --ios-scroll-thumb-active: rgba(54, 74, 32, 0.98);
+  --ios-scroll-thumb-shadow: inset 0 1px 0 0 rgba(255, 255, 250, 0.45);
+  --ios-scroll-thumb-shadow-hover: inset 0 1px 0 0 rgba(255, 255, 250, 0.6),
+    0 0 6px rgba(78, 102, 42, 0.34);
+  --ios-scroll-thumb-ff: rgba(88, 110, 52, 0.72);
+}
+
+.dark,
+[data-theme="dark"] {
+  --ios-scroll-track: rgba(196, 214, 152, 0.08);
+  --ios-scroll-track-border: rgba(196, 214, 152, 0.14);
+  --ios-scroll-thumb-v: linear-gradient(
+    180deg,
+    rgba(166, 190, 104, 0.62) 0%,
+    rgba(98, 126, 62, 0.70) 100%
+  );
+  --ios-scroll-thumb-h: linear-gradient(
+    90deg,
+    rgba(166, 190, 104, 0.62) 0%,
+    rgba(98, 126, 62, 0.70) 100%
+  );
+  --ios-scroll-thumb-hover-v: linear-gradient(
+    180deg,
+    rgba(196, 220, 128, 0.88) 0%,
+    rgba(124, 156, 78, 0.92) 100%
+  );
+  --ios-scroll-thumb-hover-h: linear-gradient(
+    90deg,
+    rgba(196, 220, 128, 0.88) 0%,
+    rgba(124, 156, 78, 0.92) 100%
+  );
+  --ios-scroll-thumb-active: rgba(212, 232, 150, 0.96);
+  --ios-scroll-thumb-shadow: inset 0 1px 0 0 rgba(238, 248, 210, 0.38);
+  --ios-scroll-thumb-shadow-hover: inset 0 1px 0 0 rgba(244, 252, 222, 0.54),
+    0 0 8px rgba(164, 192, 98, 0.40);
+  --ios-scroll-thumb-ff: rgba(148, 174, 88, 0.68);
+}
+
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 ::-webkit-scrollbar-track {
-  background: transparent;
+  background: var(--ios-scroll-track);
+  border-radius: 9999px;
+  margin: 4px;
+  box-shadow: inset 0 0 0 1px var(--ios-scroll-track-border);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(156, 163, 175, 0.2);
+  background: var(--ios-scroll-thumb-v);
   border-radius: 9999px;
-  transition: background 0.15s ease-in-out;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  box-shadow: var(--ios-scroll-thumb-shadow);
+  min-height: 36px;
+  min-width: 36px;
+  transition: background 0.18s ease, box-shadow 0.18s ease;
+}
+
+::-webkit-scrollbar-thumb:horizontal {
+  background: var(--ios-scroll-thumb-h);
+  border: 2px solid transparent;
+  background-clip: padding-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(156, 163, 175, 0.45);
+  background: var(--ios-scroll-thumb-hover-v);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  box-shadow: var(--ios-scroll-thumb-shadow-hover);
 }
 
-/* Firefox Support */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(156, 163, 175, 0.2) transparent;
+::-webkit-scrollbar-thumb:horizontal:hover {
+  background: var(--ios-scroll-thumb-hover-h);
+  border: 2px solid transparent;
+  background-clip: padding-box;
 }
 
-/* Add custom smooth fade animations if needed */
+::-webkit-scrollbar-thumb:active {
+  background: var(--ios-scroll-thumb-active);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Neutralize Tailwind v4 scrollbar-thin / scrollbar-thumb-* so Chromium 121+
+   renders our full custom ::-webkit-scrollbar instead of native grey bars */
+.scrollbar-thin,
+[class*="scrollbar-thumb-"],
+[class*="scrollbar-track-"] {
+  scrollbar-width: auto !important;
+  scrollbar-color: auto !important;
+}
+
+/* Crisp balanced pill scrollbar inside compact panels, lists, logs & tables */
+.scrollbar-thin::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+
+.scrollbar-thin::-webkit-scrollbar-track {
+  background: var(--ios-scroll-track);
+  border-radius: 9999px;
+  margin: 3px;
+  box-shadow: inset 0 0 0 1px var(--ios-scroll-track-border);
+}
+
+.scrollbar-thin::-webkit-scrollbar-thumb {
+  background: var(--ios-scroll-thumb-v);
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  box-shadow: var(--ios-scroll-thumb-shadow);
+}
+
+/* Hidden scrollbar helper for horizontal tab/pill strips */
+.scrollbar-none {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* Firefox-only Support — prevents Chromium 121+ from disabling ::-webkit-scrollbar */
+@-moz-document url-prefix() {
+  *,
+  .scrollbar-thin,
+  [class*="scrollbar-thumb-"] {
+    scrollbar-width: thin !important;
+    scrollbar-color: var(--ios-scroll-thumb-ff) var(--ios-scroll-track) !important;
+  }
+
+  .scrollbar-none {
+    scrollbar-width: none !important;
+  }
+}
+
+/* Smooth fade animation */
 @keyframes fadeIn {
   from {
     opacity: 0;
@@ -41,6 +603,5 @@
 }
 
 .animate-fadeIn {
-  animation: fadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: fadeIn 0.2s cubic-bezier(0.32, 0.72, 0, 1) forwards;
 }
-

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { AnimatePresence } from 'motion/react';
 import {
   FolderOpen,
   Folder,
@@ -1136,7 +1137,7 @@ export const FileManager: React.FC<FileManagerProps> = ({ token, lang }) => {
 
           <button
             onClick={() => setIsNewFolderModalOpen(true)}
-            className="px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-lg sm:rounded-xl text-[11px] sm:text-xs font-medium border border-neutral-300 dark:border-white/10 bg-white dark:bg-[#121214] hover:bg-neutral-100 dark:hover:bg-white/5 text-neutral-800 dark:text-neutral-200 transition flex items-center gap-1 sm:gap-1.5 cursor-pointer"
+            className="px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl text-[11px] sm:text-xs font-medium ios-glass-pill hover:brightness-110 text-neutral-800 dark:text-neutral-200 transition flex items-center gap-1 sm:gap-1.5 cursor-pointer active:scale-95"
           >
             <FolderPlus className="h-3.5 w-3.5 text-amber-500" />
             <span>{t.newFolder}</span>
@@ -1144,7 +1145,7 @@ export const FileManager: React.FC<FileManagerProps> = ({ token, lang }) => {
 
           <button
             onClick={() => setIsNewFileModalOpen(true)}
-            className="px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-lg sm:rounded-xl text-[11px] sm:text-xs font-medium border border-neutral-300 dark:border-white/10 bg-white dark:bg-[#121214] hover:bg-neutral-100 dark:hover:bg-white/5 text-neutral-800 dark:text-neutral-200 transition flex items-center gap-1 sm:gap-1.5 cursor-pointer"
+            className="px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl text-[11px] sm:text-xs font-medium ios-glass-pill hover:brightness-110 text-neutral-800 dark:text-neutral-200 transition flex items-center gap-1 sm:gap-1.5 cursor-pointer active:scale-95"
           >
             <FilePlus className="h-3.5 w-3.5 text-blue-500" />
             <span>{t.newFile}</span>
@@ -1155,7 +1156,7 @@ export const FileManager: React.FC<FileManagerProps> = ({ token, lang }) => {
             className={`px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-lg sm:rounded-xl text-[11px] sm:text-xs font-medium border transition flex items-center gap-1 sm:gap-1.5 cursor-pointer ${
               showSystemFiles
                 ? 'border-amber-500/50 bg-amber-500/10 text-amber-500 hover:bg-amber-500/20'
-                : 'border-neutral-300 dark:border-white/10 bg-white dark:bg-[#121214] hover:bg-neutral-100 dark:hover:bg-white/5 text-neutral-600 dark:text-neutral-400'
+                : 'ios-glass-pill hover:brightness-110 text-neutral-600 dark:text-neutral-300'
             }`}
             title={
               showSystemFiles
@@ -1173,7 +1174,7 @@ export const FileManager: React.FC<FileManagerProps> = ({ token, lang }) => {
 
           <button
             onClick={() => fetchFiles(currentPath)}
-            className="p-1.5 sm:p-2 rounded-lg sm:rounded-xl border border-neutral-300 dark:border-white/10 bg-white dark:bg-[#121214] hover:bg-neutral-100 dark:hover:bg-white/5 text-neutral-800 dark:text-neutral-200 transition cursor-pointer"
+            className="p-1.5 sm:p-2 rounded-xl ios-glass-pill hover:brightness-110 text-neutral-800 dark:text-neutral-200 transition cursor-pointer active:scale-95"
             title={lang === 'fa' ? 'بروزرسانی' : 'Refresh'}
           >
             <RefreshCw className={`h-3.5 w-3.5 sm:h-4 sm:w-4 ${loading ? 'animate-spin' : ''}`} />
@@ -1192,7 +1193,7 @@ export const FileManager: React.FC<FileManagerProps> = ({ token, lang }) => {
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             placeholder={t.searchFiles || 'Search files and folders...'}
-            className="w-full ps-9 pe-9 py-2 rounded-xl text-xs bg-white dark:bg-[#121214] border border-neutral-300 dark:border-white/10 text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 transition shadow-sm"
+            className="w-full ps-9 pe-9 py-2 rounded-xl text-xs ios-glass-input text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 focus:outline-none"
           />
           {searchTerm && (
             <button
@@ -1292,7 +1293,7 @@ export const FileManager: React.FC<FileManagerProps> = ({ token, lang }) => {
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
-        className={`relative rounded-2xl border transition-all duration-200 bg-white dark:bg-[#121214] overflow-y-auto max-h-[calc(100vh-16rem)] md:max-h-[calc(100vh-14rem)] shadow-2xl ${
+        className={`relative rounded-[24px] transition-all duration-200 ios-glass-thick overflow-y-auto max-h-[calc(100vh-16rem)] md:max-h-[calc(100vh-14rem)] ${
           isDragging
             ? 'border-blue-500 ring-4 ring-blue-500/20 bg-blue-50/50 dark:bg-blue-900/20'
             : 'border-neutral-200 dark:border-white/10'
@@ -1311,9 +1312,9 @@ export const FileManager: React.FC<FileManagerProps> = ({ token, lang }) => {
         )}
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="sticky top-0 bg-neutral-100 dark:bg-[#1a1a1c] text-neutral-500 dark:text-gray-400 font-semibold border-b border-neutral-200 dark:border-white/10 z-10 shadow-[0_1px_0_0_rgba(0,0,0,0.05)]">
+            <thead className="sticky top-0 ios-glass-thead text-neutral-600 dark:text-neutral-300 font-semibold z-10">
               <tr>
-                <th className="p-2.5 sm:p-3.5 w-8 sm:w-10 sticky top-0 bg-neutral-100 dark:bg-[#1a1a1c] z-10">
+                <th className="p-2.5 sm:p-3.5 w-8 sm:w-10 sticky top-0 z-10">
                   <input
                     type="checkbox"
                     checked={filteredItems.length > 0 && filteredItems.every(i => selectedPaths.includes(i.path))}
@@ -1321,11 +1322,11 @@ export const FileManager: React.FC<FileManagerProps> = ({ token, lang }) => {
                     className="rounded border-neutral-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
                   />
                 </th>
-                <th className="p-2.5 sm:p-3.5 sticky top-0 bg-neutral-100 dark:bg-[#1a1a1c] z-10">{t.fileName}</th>
-                <th className="p-2.5 sm:p-3.5 sticky top-0 bg-neutral-100 dark:bg-[#1a1a1c] z-10">{t.fileSize}</th>
-                <th className="p-2.5 sm:p-3.5 sticky top-0 bg-neutral-100 dark:bg-[#1a1a1c] z-10 hidden sm:table-cell">{t.permissions}</th>
-                <th className="p-2.5 sm:p-3.5 sticky top-0 bg-neutral-100 dark:bg-[#1a1a1c] z-10 hidden md:table-cell">{t.modifiedAt}</th>
-                <th className="p-2.5 sm:p-3.5 text-right sticky top-0 bg-neutral-100 dark:bg-[#1a1a1c] z-10">{t.actions}</th>
+                <th className="p-2.5 sm:p-3.5 sticky top-0 z-10">{t.fileName}</th>
+                <th className="p-2.5 sm:p-3.5 sticky top-0 z-10">{t.fileSize}</th>
+                <th className="p-2.5 sm:p-3.5 sticky top-0 z-10 hidden sm:table-cell">{t.permissions}</th>
+                <th className="p-2.5 sm:p-3.5 sticky top-0 z-10 hidden md:table-cell">{t.modifiedAt}</th>
+                <th className="p-2.5 sm:p-3.5 text-right sticky top-0 z-10">{t.actions}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-neutral-100 dark:divide-white/5">
@@ -1529,7 +1530,7 @@ export const FileManager: React.FC<FileManagerProps> = ({ token, lang }) => {
       {/* Compress (Zip / Tar.gz) Modal */}
       {compressModal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-200 dark:border-neutral-800 w-full max-w-md p-6 shadow-2xl space-y-4">
+          <div className="ios-glass-sheet ios-specular rounded-[26px] w-full max-w-md p-6 space-y-4">
             <h3 className="text-base font-bold text-neutral-900 dark:text-neutral-100 flex items-center gap-2">
               <Archive className="h-5 w-5 text-amber-500" />
               <span>{t.compress || 'فشرده‌سازی فایل‌ها'}</span>
@@ -1702,7 +1703,7 @@ export const FileManager: React.FC<FileManagerProps> = ({ token, lang }) => {
       {/* Extract (Unzip / Untar) Modal */}
       {extractModal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-200 dark:border-neutral-800 w-full max-w-md p-6 shadow-2xl space-y-4">
+          <div className="ios-glass-sheet ios-specular rounded-[26px] w-full max-w-md p-6 space-y-4">
             <h3 className="text-base font-bold text-neutral-900 dark:text-neutral-100 flex items-center gap-2">
               <FolderDown className="h-5 w-5 text-amber-500" />
               <span>{t.extract || 'استخراج فایل فشرده'}</span>
@@ -1779,7 +1780,7 @@ export const FileManager: React.FC<FileManagerProps> = ({ token, lang }) => {
       {/* Chmod Permissions Modal */}
       {chmodItem && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-200 dark:border-neutral-800 w-full max-w-md p-6 shadow-2xl space-y-4">
+          <div className="ios-glass-sheet ios-specular rounded-[26px] w-full max-w-md p-6 space-y-4">
             <h3 className="text-base font-bold text-neutral-900 dark:text-neutral-100 flex items-center gap-2">
               <Key className="h-5 w-5 text-amber-500" />
               <span>{t.permissions}</span>
@@ -1816,7 +1817,7 @@ export const FileManager: React.FC<FileManagerProps> = ({ token, lang }) => {
       {/* Rename Modal */}
       {renameItem && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-200 dark:border-neutral-800 w-full max-w-md p-6 shadow-2xl space-y-4">
+          <div className="ios-glass-sheet ios-specular rounded-[26px] w-full max-w-md p-6 space-y-4">
             <h3 className="text-base font-bold text-neutral-900 dark:text-neutral-100 flex items-center gap-2">
               <File className="h-5 w-5 text-purple-500" />
               <span>{t.rename}</span>
@@ -1851,7 +1852,7 @@ export const FileManager: React.FC<FileManagerProps> = ({ token, lang }) => {
       {/* New Folder Modal */}
       {isNewFolderModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-200 dark:border-neutral-800 w-full max-w-md p-6 shadow-2xl space-y-4">
+          <div className="ios-glass-sheet ios-specular rounded-[26px] w-full max-w-md p-6 space-y-4">
             <h3 className="text-base font-bold text-neutral-900 dark:text-neutral-100 flex items-center gap-2">
               <FolderPlus className="h-5 w-5 text-amber-500" />
               <span>{t.newFolder}</span>
@@ -1894,7 +1895,7 @@ export const FileManager: React.FC<FileManagerProps> = ({ token, lang }) => {
       {/* New File Modal */}
       {isNewFileModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-200 dark:border-neutral-800 w-full max-w-md p-6 shadow-2xl space-y-4">
+          <div className="ios-glass-sheet ios-specular rounded-[26px] w-full max-w-md p-6 space-y-4">
             <h3 className="text-base font-bold text-neutral-900 dark:text-neutral-100 flex items-center gap-2">
               <FilePlus className="h-5 w-5 text-blue-500" />
               <span>{t.newFile}</span>
@@ -1937,7 +1938,7 @@ export const FileManager: React.FC<FileManagerProps> = ({ token, lang }) => {
       {/* SQLite Database Viewer & Editor Modal */}
       {viewingDbFile && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-200 dark:border-neutral-800 w-full max-w-5xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden relative">
+          <div className="ios-glass-thick rounded-[26px] w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden relative">
             
             {/* Modal Header */}
             <div className="p-4 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between bg-neutral-50 dark:bg-neutral-950/40">
@@ -2321,7 +2322,7 @@ export const FileManager: React.FC<FileManagerProps> = ({ token, lang }) => {
             {/* Row Edit / Insert Overlay Modal */}
             {editingDbRow && dbTableData && (
               <div className="absolute inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-                <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-2xl p-5 w-full max-w-lg max-h-[80vh] flex flex-col shadow-2xl space-y-4">
+                <div className="ios-glass-sheet ios-specular rounded-[26px] p-5 w-full max-w-lg max-h-[80vh] flex flex-col space-y-4">
                   <div className="flex items-center justify-between border-b border-neutral-200 dark:border-neutral-800 pb-3">
                     <h4 className="text-sm font-bold text-neutral-800 dark:text-neutral-200 flex items-center gap-2 font-mono">
                       <Edit3 className="h-4 w-4 text-amber-500" />
@@ -2397,7 +2398,7 @@ export const FileManager: React.FC<FileManagerProps> = ({ token, lang }) => {
             {/* Row Delete Confirmation Overlay Modal */}
             {deletingDbRow && dbTableData && (
               <div className="absolute inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-                <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-2xl p-5 w-full max-w-md flex flex-col shadow-2xl space-y-4">
+                <div className="ios-glass-sheet ios-specular rounded-[26px] p-5 w-full max-w-md flex flex-col space-y-4">
                   <div className="flex items-center gap-3 text-red-500">
                     <div className="p-2.5 bg-red-500/10 rounded-full">
                       <Trash2 className="h-6 w-6" />
@@ -2480,17 +2481,19 @@ export const FileManager: React.FC<FileManagerProps> = ({ token, lang }) => {
       />
 
       {/* Undo Toast Notification */}
-      {undoToast && (
-        <UndoToast
-          key={undoToast.id}
-          id={undoToast.id}
-          message={undoToast.message}
-          subMessage={undoToast.subMessage}
-          lang={lang}
-          onUndo={() => handleRestoreFromUndo(undoToast.trashIds)}
-          onClose={() => setUndoToast(null)}
-        />
-      )}
+      <AnimatePresence>
+        {undoToast && (
+          <UndoToast
+            key={undoToast.id}
+            id={undoToast.id}
+            message={undoToast.message}
+            subMessage={undoToast.subMessage}
+            lang={lang}
+            onUndo={() => handleRestoreFromUndo(undoToast.trashIds)}
+            onClose={() => setUndoToast(null)}
+          />
+        )}
+      </AnimatePresence>
 
       {/* Archive Viewer / WinRAR Explorer Modal */}
       <ArchiveViewerModal

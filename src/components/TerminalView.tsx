@@ -176,8 +176,12 @@ export const TerminalView: React.FC<TerminalViewProps> = ({ token, lang }) => {
   // Auto-resize terminal textarea height when multi-line command changes
   useEffect(() => {
     if (inputRef.current) {
+      if (!activeTab?.command) {
+        inputRef.current.style.height = '28px';
+        return;
+      }
       inputRef.current.style.height = 'auto';
-      const nextHeight = Math.min(Math.max(inputRef.current.scrollHeight, 24), 160);
+      const nextHeight = Math.min(Math.max(inputRef.current.scrollHeight, 28), 160);
       inputRef.current.style.height = `${nextHeight}px`;
     }
   }, [activeTab?.command, activeTabId, fontSizeIdx]);
@@ -802,7 +806,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({ token, lang }) => {
                 key={p.cmd}
                 onClick={() => executeCommand(p.cmd)}
                 disabled={activeTab?.isExecuting}
-                className="px-2.5 py-1 rounded-xl border border-neutral-200 dark:border-white/10 bg-neutral-100 dark:bg-white/5 hover:bg-blue-600 hover:text-white dark:hover:bg-blue-600 font-mono text-neutral-700 dark:text-gray-300 disabled:opacity-40 transition shrink-0 cursor-pointer text-xs"
+                className="px-3 py-1 rounded-full ios-glass-pill hover:bg-[#556b2f]/85 hover:text-white font-mono text-neutral-700 dark:text-neutral-100 disabled:opacity-40 transition shrink-0 whitespace-nowrap cursor-pointer text-xs active:scale-95"
               >
                 {p.label}
               </button>
@@ -849,12 +853,12 @@ export const TerminalView: React.FC<TerminalViewProps> = ({ token, lang }) => {
       )}
 
       {/* Main Terminal Outer Container */}
-      <div className={`rounded-2xl border border-neutral-200 dark:border-white/10 bg-white dark:bg-[#121214] shadow-2xl overflow-hidden flex flex-col ${
+      <div className={`rounded-[24px] ios-glass-thick overflow-hidden flex flex-col ${
         isFullscreen ? 'flex-1 h-full min-h-0' : ''
       }`}>
 
         {/* 📑 MULTI-TAB STRIP HEADER */}
-        <div className="bg-neutral-100 dark:bg-neutral-950/80 border-b border-neutral-200 dark:border-white/10 flex items-center justify-between px-2 pt-2 gap-2 select-none overflow-x-auto scrollbar-none">
+        <div className="bg-white/35 dark:bg-white/[0.03] border-b border-[var(--ios-separator)] flex items-center justify-between px-2 pt-2 gap-2 select-none overflow-x-auto scrollbar-none">
           {/* Tabs List */}
           <div className="flex items-center gap-1 min-w-0 flex-1 overflow-x-auto scrollbar-none py-0.5">
             {tabs.map((tab, idx) => {
@@ -871,8 +875,8 @@ export const TerminalView: React.FC<TerminalViewProps> = ({ token, lang }) => {
                   onDoubleClick={(e) => handleStartRename(e, tab.id, tab.title)}
                   className={`group relative flex items-center gap-1.5 px-3 py-1.5 rounded-t-xl text-xs font-mono transition-all cursor-pointer shrink-0 max-w-[190px] sm:max-w-[240px] border-t border-x ${
                     isActive
-                      ? 'bg-neutral-50 dark:bg-[#121214] border-neutral-200 dark:border-white/15 text-neutral-900 dark:text-neutral-100 shadow-xs font-semibold'
-                      : 'bg-transparent border-transparent text-neutral-500 hover:text-neutral-800 hover:bg-neutral-200/60 dark:text-neutral-400 dark:hover:text-neutral-200 dark:hover:bg-neutral-900/70'
+                      ? 'bg-white/65 dark:bg-[#101014]/80 border-[var(--ios-rim-light)] text-neutral-900 dark:text-neutral-100 shadow-xs font-semibold'
+                      : 'bg-transparent border-transparent text-neutral-500 hover:text-neutral-800 hover:bg-white/30 dark:text-neutral-400 dark:hover:text-neutral-200 dark:hover:bg-white/[0.05]'
                   }`}
                   title={`${tab.title} (${tab.cwd}) - Alt+${idx + 1}`}
                 >
@@ -947,7 +951,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({ token, lang }) => {
             <button
               type="button"
               onClick={handleAddNewTab}
-              className="p-1.5 ml-1 rounded-lg bg-white dark:bg-white/5 hover:bg-neutral-200/80 dark:hover:bg-white/10 text-neutral-700 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white border border-neutral-200 dark:border-white/5 transition flex items-center gap-1 text-xs shrink-0 cursor-pointer shadow-xs dark:shadow-sm"
+              className="px-2 py-1.5 ml-1 rounded-xl ios-glass-pill hover:brightness-115 text-neutral-700 dark:text-neutral-200 hover:text-neutral-900 dark:hover:text-white transition flex items-center gap-1 text-xs shrink-0 cursor-pointer whitespace-nowrap"
               title={t.newTab ? `${t.newTab} (Alt+T)` : 'تب جدید (Alt+T)'}
             >
               <Plus className="h-3.5 w-3.5" />
@@ -958,7 +962,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({ token, lang }) => {
 
         {/* Console View Area */}
         <div
-          className={`bg-neutral-50 dark:bg-[#121214] text-neutral-900 dark:text-neutral-100 font-mono text-sm p-2.5 sm:p-4 flex flex-col overflow-hidden cursor-text w-full max-w-full relative select-none ${
+          className={`bg-white/48 dark:bg-[#090c08]/62 text-neutral-900 dark:text-neutral-100 font-mono text-sm p-2.5 sm:p-4 flex flex-col overflow-hidden cursor-text w-full max-w-full relative select-none ${
             isFullscreen ? 'flex-1 h-full min-h-0' : 'h-[calc(100vh-19rem)] min-h-[380px] md:h-[520px]'
           }`}
           dir="ltr"
@@ -995,7 +999,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({ token, lang }) => {
               <button
                 type="button"
                 onClick={() => handleClear(activeTab?.id)}
-                className="w-6 h-6 sm:w-7 sm:h-7 flex items-center justify-center rounded-md sm:rounded-lg bg-white dark:bg-white/5 hover:bg-rose-50 dark:hover:bg-rose-500/20 text-neutral-600 dark:text-neutral-300 hover:text-rose-600 dark:hover:text-rose-400 border border-neutral-200 dark:border-white/5 shadow-xs dark:shadow-none transition cursor-pointer"
+                className="w-6 h-6 sm:w-7 sm:h-7 flex items-center justify-center rounded-lg ios-glass-pill hover:bg-rose-500/20 text-neutral-600 dark:text-neutral-200 hover:text-rose-600 dark:hover:text-rose-300 transition cursor-pointer"
                 title={t.clearTerminal || 'پاکسازی صفحه (Ctrl+L)'}
               >
                 <Trash2 className="h-2.5 w-2.5 sm:h-3.5 sm:w-3.5" />
@@ -1005,19 +1009,19 @@ export const TerminalView: React.FC<TerminalViewProps> = ({ token, lang }) => {
               <button
                 type="button"
                 onClick={handleCopyLogs}
-                className="w-6 h-6 sm:w-7 sm:h-7 flex items-center justify-center rounded-md sm:rounded-lg bg-white dark:bg-white/5 hover:bg-neutral-100 dark:hover:bg-white/10 text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white border border-neutral-200 dark:border-white/5 shadow-xs dark:shadow-none transition cursor-pointer"
+                className="w-6 h-6 sm:w-7 sm:h-7 flex items-center justify-center rounded-lg ios-glass-pill hover:brightness-115 text-neutral-600 dark:text-neutral-200 hover:text-neutral-900 dark:hover:text-white transition cursor-pointer"
                 title={t.copyOutput || 'کپی خروجی تب فعلی'}
               >
                 {copied ? <Check className="h-2.5 w-2.5 sm:h-3.5 sm:w-3.5 text-emerald-600 dark:text-emerald-400" /> : <Copy className="h-2.5 w-2.5 sm:h-3.5 sm:w-3.5" />}
               </button>
 
               {/* Font Size Zoom Controls */}
-              <div className="flex items-center bg-white dark:bg-white/5 border border-neutral-200 dark:border-white/10 rounded-md sm:rounded-lg p-0.5 text-xs select-none shadow-xs dark:shadow-none">
+              <div className="flex items-center ios-glass-pill rounded-lg p-0.5 text-xs select-none">
                 <button
                   type="button"
                   onClick={handleZoomOut}
                   disabled={fontSizeIdx <= 0}
-                  className="w-5 h-5 sm:w-6 sm:h-6 flex items-center justify-center rounded hover:bg-neutral-100 dark:hover:bg-white/10 disabled:opacity-30 text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white transition cursor-pointer"
+                  className="w-5 h-5 sm:w-6 sm:h-6 flex items-center justify-center rounded hover:bg-white/20 disabled:opacity-30 text-neutral-600 dark:text-neutral-200 hover:text-neutral-900 dark:hover:text-white transition cursor-pointer"
                   title={t.zoomOut || 'کوچک‌نمایی قلم (Ctrl+-)'}
                 >
                   <ZoomOut className="h-2.5 w-2.5 sm:h-3.5 sm:w-3.5" />
@@ -1025,7 +1029,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({ token, lang }) => {
                 <button
                   type="button"
                   onClick={handleResetZoom}
-                  className="px-1 sm:px-1.5 py-0.5 text-[8px] sm:text-[10px] font-mono font-medium text-neutral-700 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white hover:bg-neutral-100 dark:hover:bg-white/10 rounded transition cursor-pointer"
+                  className="px-1 sm:px-1.5 py-0.5 text-[8px] sm:text-[10px] font-mono font-medium text-neutral-700 dark:text-neutral-200 hover:text-neutral-900 dark:hover:text-white hover:bg-white/20 rounded transition cursor-pointer"
                   title={t.resetFontSize || 'اندازه پیش‌فرض قلم (Ctrl+0)'}
                 >
                   {FONT_SIZES[fontSizeIdx].label}
@@ -1034,7 +1038,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({ token, lang }) => {
                   type="button"
                   onClick={handleZoomIn}
                   disabled={fontSizeIdx >= FONT_SIZES.length - 1}
-                  className="w-5 h-5 sm:w-6 sm:h-6 flex items-center justify-center rounded hover:bg-neutral-100 dark:hover:bg-white/10 disabled:opacity-30 text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white transition cursor-pointer"
+                  className="w-5 h-5 sm:w-6 sm:h-6 flex items-center justify-center rounded hover:bg-white/20 disabled:opacity-30 text-neutral-600 dark:text-neutral-200 hover:text-neutral-900 dark:hover:text-white transition cursor-pointer"
                   title={t.zoomIn || 'بزرگ‌نمایی قلم (Ctrl++)'}
                 >
                   <ZoomIn className="h-2.5 w-2.5 sm:h-3.5 sm:w-3.5" />
@@ -1045,10 +1049,10 @@ export const TerminalView: React.FC<TerminalViewProps> = ({ token, lang }) => {
               <button
                 type="button"
                 onClick={toggleFullscreen}
-                className={`w-6 h-6 sm:w-7 sm:h-7 flex items-center justify-center rounded-md sm:rounded-lg border transition cursor-pointer ${
+                className={`w-6 h-6 sm:w-7 sm:h-7 flex items-center justify-center rounded-lg transition cursor-pointer ${
                   isFullscreen
-                    ? 'bg-blue-500/15 dark:bg-blue-600/30 border-blue-500/40 text-blue-600 dark:text-blue-300 hover:bg-blue-500/25 dark:hover:bg-blue-600/50'
-                    : 'bg-white dark:bg-white/5 border-neutral-200 dark:border-white/10 hover:bg-neutral-100 dark:hover:bg-white/10 text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white shadow-xs dark:shadow-none'
+                    ? 'bg-blue-500/20 border border-blue-400/50 text-blue-600 dark:text-blue-300 hover:bg-blue-500/30'
+                    : 'ios-glass-pill hover:brightness-115 text-neutral-600 dark:text-neutral-200 hover:text-neutral-900 dark:hover:text-white'
                 }`}
                 title={isFullscreen ? (t.exitFullscreen || 'خروج از تمام‌صفحه (Esc / F11)') : (t.fullscreen || 'حالت تمام‌صفحه (F11)')}
               >
@@ -1149,76 +1153,80 @@ export const TerminalView: React.FC<TerminalViewProps> = ({ token, lang }) => {
                 key={idx}
                 type="button"
                 onClick={k.action}
-                className="px-2 py-1 rounded bg-white dark:bg-white/5 hover:bg-neutral-100 dark:hover:bg-white/10 active:bg-blue-600 text-neutral-700 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white font-mono text-[11px] border border-neutral-200 dark:border-white/10 shrink-0 cursor-pointer transition shadow-xs dark:shadow-none"
+                className="px-2 py-1 rounded-lg bg-white/60 dark:bg-white/5 hover:bg-neutral-100 dark:hover:bg-white/10 active:bg-[#556b2f] active:text-white text-neutral-700 dark:text-neutral-200 hover:text-neutral-900 dark:hover:text-white font-mono text-[11px] border border-neutral-200 dark:border-white/10 shrink-0 cursor-pointer transition shadow-xs dark:shadow-none"
               >
                 {k.label}
               </button>
             ))}
           </div>
 
-          {/* Active Input Line */}
-          <div className={`flex ${activeTab?.command?.includes('\n') ? 'items-start' : 'items-center'} gap-1.5 sm:gap-2 pt-2 border-t border-neutral-200 dark:border-white/5 w-full max-w-full overflow-hidden shrink-0`}>
-            <div className={`flex items-center gap-1 text-xs shrink-0 select-none ${activeTab?.command?.includes('\n') ? 'pt-1' : ''}`}>
-              <span className="text-emerald-600 dark:text-emerald-400 font-bold text-[11px] sm:text-xs">root@server</span>
-              <span className="text-neutral-500 dark:text-neutral-400">:</span>
-              <span className="text-blue-600 dark:text-blue-400 font-medium truncate max-w-[70px] sm:max-w-[200px] text-[11px] sm:text-xs" title={activeTab?.cwd}>
+          {/* Active Input Line — stacks prompt above full-width input on mobile */}
+          <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2 pt-2 border-t border-[var(--ios-separator)] w-full max-w-full overflow-hidden shrink-0">
+            <div className="flex items-center gap-1 text-xs shrink-0 select-none min-w-0">
+              <span className="text-emerald-600 dark:text-[#b8d179] font-bold text-[11px] sm:text-xs shrink-0">root@server</span>
+              <span className="text-neutral-500 dark:text-neutral-400 shrink-0">:</span>
+              <span className="text-[#5b7034] dark:text-[#9cb666] font-medium truncate max-w-[200px] sm:max-w-[200px] text-[11px] sm:text-xs" title={activeTab?.cwd}>
                 {activeTab?.cwd}
               </span>
-              <span className="text-neutral-700 dark:text-neutral-200 font-bold">$</span>
+              <span className="text-neutral-700 dark:text-neutral-200 font-bold shrink-0">$</span>
             </div>
-            <textarea
-              ref={inputRef}
-              rows={1}
-              value={activeTab?.command || ''}
-              onChange={(e) => {
-                const normalized = e.target.value.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-                updateTab(activeTab.id, prev => ({ ...prev, command: normalized }));
-              }}
-              onKeyDown={handleKeyDown}
-              placeholder={
-                activeTab?.isExecuting
-                  ? (isFa ? 'ورودی/پاسخ دستور را تایپ کرده و Enter بزنید...' : 'Type input/response and press Enter...')
-                  : `${t.cmdPlaceholder} (Shift+Enter = ${isFa ? 'خط جدید' : 'New Line'})`
-              }
-              className={`flex-1 min-w-[60px] bg-transparent border-none outline-none resize-none leading-relaxed py-0.5 font-mono ${FONT_SIZES[fontSizeIdx].classCmd} focus:ring-0 scrollbar-thin scrollbar-thumb-neutral-300 dark:scrollbar-thumb-neutral-700 ${
-                activeTab?.isExecuting ? 'text-amber-600 dark:text-amber-300 placeholder-amber-500/70' : 'text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500'
-              }`}
-              autoFocus
-            />
-            <div className={`flex items-center gap-1 sm:gap-1.5 shrink-0 ml-auto select-none ${activeTab?.command?.includes('\n') ? 'pt-0.5' : ''}`}>
-              {activeTab?.command?.includes('\n') && (
-                <span className="px-1.5 py-0.5 rounded bg-blue-500/15 border border-blue-500/30 text-blue-600 dark:text-blue-300 text-[10px] font-mono shrink-0">
-                  {activeTab.command.split('\n').length} {isFa ? 'خط' : 'lines'}
-                </span>
-              )}
-              {activeTab?.isExecuting && (
+
+            <div className={`flex ${activeTab?.command?.includes('\n') ? 'items-start' : 'items-center'} gap-1.5 sm:gap-2 flex-1 min-w-0 w-full`}>
+              <textarea
+                ref={inputRef}
+                rows={1}
+                value={activeTab?.command || ''}
+                onChange={(e) => {
+                  const normalized = e.target.value.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+                  updateTab(activeTab.id, prev => ({ ...prev, command: normalized }));
+                }}
+                onKeyDown={handleKeyDown}
+                placeholder={
+                  activeTab?.isExecuting
+                    ? (isFa ? 'ورودی را تایپ کرده و Enter بزنید...' : 'Type input and press Enter...')
+                    : (isFa ? 'دستور لینوکس را وارد کنید... (مثلاً ls -la)' : t.cmdPlaceholder)
+                }
+                dir={isFa && !activeTab?.command ? 'rtl' : 'ltr'}
+                className={`flex-1 min-w-0 bg-transparent border-none outline-none resize-none leading-relaxed py-0.5 font-mono ${FONT_SIZES[fontSizeIdx].classCmd} focus:ring-0 scrollbar-thin overflow-y-auto whitespace-pre-wrap placeholder:truncate ${
+                  activeTab?.isExecuting ? 'text-amber-600 dark:text-amber-300 placeholder-amber-500/70' : 'text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500'
+                }`}
+                autoFocus
+              />
+              <div className={`flex items-center gap-1 sm:gap-1.5 shrink-0 select-none ${activeTab?.command?.includes('\n') ? 'pt-0.5' : ''}`}>
+                {activeTab?.command?.includes('\n') && (
+                  <span className="px-1.5 py-0.5 rounded bg-[#6b7f3e]/15 border border-[#6b7f3e]/35 text-[#52662c] dark:text-[#bfd485] text-[10px] font-mono shrink-0">
+                    {activeTab.command.split('\n').length} {isFa ? 'خط' : 'lines'}
+                  </span>
+                )}
+                {activeTab?.isExecuting && (
+                  <button
+                    type="button"
+                    onClick={() => handleDetach(activeTab.id)}
+                    className="px-2 py-1 rounded bg-amber-500/10 dark:bg-amber-500/20 text-amber-600 dark:text-amber-400 hover:bg-amber-500/20 dark:hover:bg-amber-500/30 text-xs font-sans transition cursor-pointer flex items-center gap-1 shrink-0"
+                    title="Ctrl+A+D"
+                  >
+                    <LogOut className="h-3 w-3" />
+                    <span className="hidden sm:inline">جدا شدن</span>
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => handleDetach(activeTab.id)}
-                  className="px-2 py-1 rounded bg-amber-500/10 dark:bg-amber-500/20 text-amber-600 dark:text-amber-400 hover:bg-amber-500/20 dark:hover:bg-amber-500/30 text-xs font-sans transition cursor-pointer flex items-center gap-1 shrink-0"
-                  title="Ctrl+A+D"
+                  onClick={() => {
+                    if (activeTab?.isExecuting) {
+                      sendInputToRunningProcess(activeTab.command, activeTab.id);
+                    } else {
+                      executeCommand();
+                    }
+                  }}
+                  disabled={!activeTab?.command.trim() && !activeTab?.isExecuting}
+                  className={`p-2 sm:p-1.5 rounded-lg text-white disabled:opacity-40 transition cursor-pointer shrink-0 ${
+                    activeTab?.isExecuting ? 'bg-amber-600 hover:bg-amber-500' : 'bg-[#556b2f] hover:bg-[#647d38]'
+                  }`}
+                  title={activeTab?.isExecuting ? 'ارسال ورودی به برنامه' : 'اجرای دستور'}
                 >
-                  <LogOut className="h-3 w-3" />
-                  <span className="hidden sm:inline">جدا شدن</span>
+                  <CornerDownLeft className="h-3.5 w-3.5" />
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  if (activeTab?.isExecuting) {
-                    sendInputToRunningProcess(activeTab.command, activeTab.id);
-                  } else {
-                    executeCommand();
-                  }
-                }}
-                disabled={!activeTab?.command.trim() && !activeTab?.isExecuting}
-                className={`p-1.5 rounded text-white disabled:opacity-40 transition cursor-pointer shrink-0 ${
-                  activeTab?.isExecuting ? 'bg-amber-600 hover:bg-amber-500' : 'bg-emerald-600 hover:bg-emerald-500'
-                }`}
-                title={activeTab?.isExecuting ? 'ارسال ورودی به برنامه' : 'اجرای دستور'}
-              >
-                <CornerDownLeft className="h-3.5 w-3.5" />
-              </button>
+              </div>
             </div>
           </div>
 

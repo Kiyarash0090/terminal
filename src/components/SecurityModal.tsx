@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { Shield, Check, AlertCircle, X, Cloud } from 'lucide-react';
 import { Language } from '../types';
 import { translations } from '../locales/translations';
+import { IOSPortal, IOS_SPRING_SHEET } from './IOSGlass';
 
 interface SecurityModalProps {
   isOpen: boolean;
@@ -29,8 +31,6 @@ export const SecurityModal: React.FC<SecurityModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-
-  if (!isOpen) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -79,8 +79,27 @@ export const SecurityModal: React.FC<SecurityModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4">
-      <div className="bg-white dark:bg-[#121214] rounded-2xl border border-neutral-200 dark:border-white/10 w-full max-w-md p-6 shadow-2xl space-y-4">
+    <IOSPortal>
+    <AnimatePresence>
+      {isOpen && (
+        <motion.div
+          key="security-backdrop"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.22 }}
+          onClick={onClose}
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <motion.div
+            key="security-dialog"
+            initial={{ opacity: 0, scale: 0.95, y: 18 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: 12 }}
+            transition={IOS_SPRING_SHEET}
+            onClick={(e) => e.stopPropagation()}
+            className="ios-glass-sheet ios-specular rounded-[28px] w-full max-w-md p-6 space-y-4"
+          >
         <div className="flex items-center justify-between pb-2 border-b border-neutral-200 dark:border-white/10">
           <h3 className="text-base font-bold text-neutral-900 dark:text-white flex items-center gap-2">
             <Shield className="h-5 w-5 text-blue-500" />
@@ -116,7 +135,7 @@ export const SecurityModal: React.FC<SecurityModalProps> = ({
               value={currentPassword || ''}
               onChange={(e) => setCurrentPassword(e.target.value)}
               required
-              className="w-full mt-1 px-3 py-2 rounded-xl border border-neutral-300 dark:border-white/10 bg-neutral-50 dark:bg-white/5 text-xs text-neutral-900 dark:text-neutral-100"
+              className="w-full mt-1 px-3 py-2 rounded-xl ios-glass-input text-xs text-neutral-900 dark:text-neutral-100 outline-none"
             />
           </div>
 
@@ -127,7 +146,7 @@ export const SecurityModal: React.FC<SecurityModalProps> = ({
               value={newUsername || ''}
               onChange={(e) => setNewUsername(e.target.value)}
               placeholder="admin"
-              className="w-full mt-1 px-3 py-2 rounded-xl border border-neutral-300 dark:border-white/10 bg-neutral-50 dark:bg-white/5 text-xs text-neutral-900 dark:text-neutral-100"
+              className="w-full mt-1 px-3 py-2 rounded-xl ios-glass-input text-xs text-neutral-900 dark:text-neutral-100 outline-none"
             />
           </div>
 
@@ -137,7 +156,7 @@ export const SecurityModal: React.FC<SecurityModalProps> = ({
               type="password"
               value={newPassword || ''}
               onChange={(e) => setNewPassword(e.target.value)}
-              className="w-full mt-1 px-3 py-2 rounded-xl border border-neutral-300 dark:border-white/10 bg-neutral-50 dark:bg-white/5 text-xs text-neutral-900 dark:text-neutral-100"
+              className="w-full mt-1 px-3 py-2 rounded-xl ios-glass-input text-xs text-neutral-900 dark:text-neutral-100 outline-none"
             />
           </div>
 
@@ -147,7 +166,7 @@ export const SecurityModal: React.FC<SecurityModalProps> = ({
               type="password"
               value={confirmPassword || ''}
               onChange={(e) => setConfirmPassword(e.target.value)}
-              className="w-full mt-1 px-3 py-2 rounded-xl border border-neutral-300 dark:border-white/10 bg-neutral-50 dark:bg-white/5 text-xs text-neutral-900 dark:text-neutral-100"
+              className="w-full mt-1 px-3 py-2 rounded-xl ios-glass-input text-xs text-neutral-900 dark:text-neutral-100 outline-none"
             />
           </div>
 
@@ -186,7 +205,10 @@ export const SecurityModal: React.FC<SecurityModalProps> = ({
             </button>
           </div>
         </form>
-      </div>
-    </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+    </IOSPortal>
   );
 };
