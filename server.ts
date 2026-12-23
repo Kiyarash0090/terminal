@@ -130,13 +130,65 @@ function safeMoveFile(src: string, dest: string) {
   }
 }
 
+async function safeMoveFileAsync(src: string, dest: string) {
+  await fsPromises.mkdir(path.dirname(dest), { recursive: true });
+  try {
+    await fsPromises.rename(src, dest);
+  } catch (err: any) {
+    if (err.code === 'EXDEV' || err.code === 'EPERM' || err.code === 'EBUSY') {
+      const stat = await fsPromises.lstat(src);
+      if (stat.isDirectory()) {
+        await fsPromises.cp(src, dest, { recursive: true });
+        await fsPromises.rm(src, { recursive: true, force: true });
+      } else {
+        await fsPromises.copyFile(src, dest);
+        await fsPromises.unlink(src);
+      }
+    } else {
+      throw err;
+    }
+  }
+}
+
+function decodeUploadFilename(rawName: string): string {
+  if (!rawName) return 'file';
+  // Fix common latin1-decoded UTF-8 mojibake from multipart headers (e.g. Persian filenames)
+  try {
+    const hasNonAscii = /[^\x00-\x7f]/.test(rawName);
+    if (hasNonAscii) {
+      const decoded = Buffer.from(rawName, 'latin1').toString('utf8');
+      if (!decoded.includes('\ufffd') && decoded !== rawName) {
+        return decoded;
+      }
+    }
+  } catch {
+    // ignore decoding error
+  }
+  return rawName;
+}
+
+function resolveSafeUploadDest(baseDir: string, relativePath: string): string {
+  const resolvedBase = path.resolve(baseDir);
+  let normalized = (relativePath || 'file').replace(/\\/g, '/').trim();
+  // Strip Windows drive letters and leading slashes
+  normalized = normalized.replace(/^[a-zA-Z]:/, '').replace(/^\/+/, '');
+  // Reject empty or dangerous segments
+  const parts = normalized.split('/').filter(seg => seg && seg !== '.' && seg !== '..');
+  const safeRel = parts.length > 0 ? parts.join(path.sep) : 'file';
+  const destPath = path.resolve(resolvedBase, safeRel);
+  if (destPath !== resolvedBase && !destPath.startsWith(resolvedBase + path.sep)) {
+    throw new Error(`Invalid upload path: ${relativePath}`);
+  }
+  return destPath;
+}
+
 const PORT = Number(process.env.PORT || process.env.SERVER_PORT || 3000);
 const app = express();
 
 app.use(cors({
   origin: process.env.CORS_ORIGIN || true, // Allow same-origin in dev; configure in production
   methods: ['GET', 'POST', 'PUT', 'DELETE'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'x-auth-token']
+  allowedHeaders: ['Content-Type', 'Authorization', 'x-auth-token', 'x-upload-id', 'x-chunk-index', 'x-chunk-offset']
 }));
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
@@ -147,8 +199,12 @@ const RATE_LIMIT_WINDOW_MS = 60_000; // 1 minute
 const RATE_LIMIT_MAX_REQUESTS = 1000; // per window for heavy batch operations
 
 function rateLimiter(req: Request, res: Response, next: NextFunction) {
-  // Skip rate limiting for VPN management and internal polling endpoints
-  if (req.path.startsWith('/vpn/') || req.path.startsWith('/system/')) {
+  // Skip rate limiting for VPN management, internal polling, and chunked file uploads
+  if (
+    req.path.startsWith('/vpn/') ||
+    req.path.startsWith('/system/') ||
+    req.path.startsWith('/files/upload')
+  ) {
     return next();
   }
 
@@ -195,14 +251,21 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   next();
 });
 
-// Set up Multer for File Manager Uploads (Supports Multi-File & Folder Uploads)
+// Set up Multer for File Manager Uploads (Supports Large & High-Count Multi-File/Folder Uploads)
+const MULTER_UPLOAD_LIMITS = {
+  fileSize: Infinity,
+  fieldSize: 50 * 1024 * 1024, // 50MB for large filePaths JSON manifests
+  fields: 50000,
+  files: 10000,
+  parts: 60000
+};
+
 const uploadStorage = multer.diskStorage({
   destination: (req, file, cb) => {
-    const targetDir = (req.query.targetDir as string) || process.cwd();
-    // file.originalname may contain relative folder path like "myfolder/sub/file.txt"
-    const relativePath = file.originalname || '';
+    const targetDir = path.resolve((req.query.targetDir as string) || process.cwd());
+    const relativePath = decodeUploadFilename(file.originalname || '');
     const dirOfFile = path.dirname(relativePath);
-    const finalDir = dirOfFile && dirOfFile !== '.' ? path.join(targetDir, dirOfFile) : targetDir;
+    const finalDir = dirOfFile && dirOfFile !== '.' ? path.dirname(resolveSafeUploadDest(targetDir, relativePath)) : targetDir;
     try {
       fs.mkdirSync(finalDir, { recursive: true });
     } catch {
@@ -211,11 +274,51 @@ const uploadStorage = multer.diskStorage({
     cb(null, finalDir);
   },
   filename: (req, file, cb) => {
-    cb(null, path.basename(file.originalname));
+    cb(null, path.basename(decodeUploadFilename(file.originalname || 'file')));
   }
 });
-const upload = multer({ storage: uploadStorage });
-const tempUpload = multer({ dest: os.tmpdir() });
+const upload = multer({ storage: uploadStorage, limits: MULTER_UPLOAD_LIMITS });
+const tempUpload = multer({ dest: os.tmpdir(), limits: MULTER_UPLOAD_LIMITS });
+
+// Helper wrapper so Multer errors return clean JSON instead of crashing or returning HTML
+function runMulter(middleware: any) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    middleware(req, res, (err: any) => {
+      if (err) {
+        const msg = err.code ? `Upload error (${err.code}): ${err.message}` : (err.message || 'Upload error');
+        return res.status(err.code === 'LIMIT_FILE_SIZE' ? 413 : 400).json({ error: msg });
+      }
+      next();
+    });
+  };
+}
+
+// Chunked Upload Session Store (supports multi-GB files behind strict reverse-proxy body limits)
+const CHUNK_UPLOAD_DIR = path.join(os.tmpdir(), 'serverdash_chunk_uploads');
+const CHUNK_SESSION_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
+interface ChunkUploadSession {
+  uploadId: string;
+  partPath: string;
+  destPath: string;
+  targetDir: string;
+  relativePath: string;
+  totalSize: number;
+  bytesReceived: number;
+  createdAt: number;
+  updatedAt: number;
+}
+const chunkUploadSessions = new Map<string, ChunkUploadSession>();
+
+// Periodically clean up abandoned chunk uploads
+setInterval(() => {
+  const now = Date.now();
+  for (const [id, session] of chunkUploadSessions.entries()) {
+    if (now - session.updatedAt > CHUNK_SESSION_TTL_MS) {
+      chunkUploadSessions.delete(id);
+      fsPromises.unlink(session.partPath).catch(() => {});
+    }
+  }
+}, 15 * 60 * 1000);
 
 // Credentials Configuration file
 const CONFIG_FILE = path.join(process.cwd(), '.serverdash_config.json');
@@ -2121,38 +2224,168 @@ app.post('/api/files/chmod', async (req: Request, res: Response) => {
   }
 });
 
-app.post('/api/files/upload', tempUpload.any() as any, (req: Request, res: Response) => {
-  const files = req.files as Express.Multer.File[];
+app.post('/api/files/upload', runMulter(tempUpload.any()), async (req: Request, res: Response) => {
+  const files = (req.files || []) as Express.Multer.File[];
   if (!files || files.length === 0) {
     return res.status(400).json({ error: 'No files uploaded' });
   }
 
   try {
-    const targetDir = (req.query.targetDir as string) || activeTerminalCwd;
-    const filePaths = JSON.parse(req.body.filePaths || '[]');
+    const rawTargetDir = (req.query.targetDir as string) || activeTerminalCwd;
+    const targetDir = path.resolve(rawTargetDir);
+    await fsPromises.mkdir(targetDir, { recursive: true });
 
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      const relativePath = filePaths[i] || file.originalname;
-      const destPath = path.join(targetDir, relativePath);
-
-      // Ensure directory exists
-      fs.mkdirSync(path.dirname(destPath), { recursive: true });
-
-      // Move file from temporary location to target destination
-      safeMoveFile(file.path, destPath);
+    let filePaths: string[] = [];
+    if (req.body.filePaths) {
+      try {
+        const parsed = JSON.parse(req.body.filePaths);
+        if (Array.isArray(parsed)) filePaths = parsed;
+      } catch {
+        filePaths = [];
+      }
     }
 
-    res.json({ success: true, count: files.length, files: files.map(f => f.originalname) });
+    const uploadedNames: string[] = [];
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      const rawRelativePath = filePaths[i] || decodeUploadFilename(file.originalname);
+      const destPath = resolveSafeUploadDest(targetDir, rawRelativePath);
+      await safeMoveFileAsync(file.path, destPath);
+      uploadedNames.push(rawRelativePath);
+    }
+
+    res.json({ success: true, count: files.length, files: uploadedNames });
   } catch (err: any) {
     // Cleanup any leftover temp files in case of error
     for (const file of files) {
-      if (fs.existsSync(file.path)) {
-        try { fs.unlinkSync(file.path); } catch {}
-      }
+      fsPromises.unlink(file.path).catch(() => {});
     }
     res.status(500).json({ error: err.message });
   }
+});
+
+// Initialize a chunked upload session for large files
+app.post('/api/files/upload/init', async (req: Request, res: Response) => {
+  try {
+    const { targetDir: rawTargetDir, relativePath, totalSize } = req.body || {};
+    if (!relativePath || typeof relativePath !== 'string') {
+      return res.status(400).json({ error: 'relativePath is required' });
+    }
+    const targetDir = path.resolve(typeof rawTargetDir === 'string' && rawTargetDir.trim() ? rawTargetDir : activeTerminalCwd);
+    const destPath = resolveSafeUploadDest(targetDir, relativePath);
+
+    await fsPromises.mkdir(CHUNK_UPLOAD_DIR, { recursive: true });
+    await fsPromises.mkdir(path.dirname(destPath), { recursive: true });
+
+    const uploadId = `up_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+    const partPath = path.join(CHUNK_UPLOAD_DIR, `${uploadId}.part`);
+
+    // Pre-create empty temp part file so exact-offset writes always succeed
+    const fh = await fsPromises.open(partPath, 'w');
+    await fh.close();
+
+    const now = Date.now();
+    chunkUploadSessions.set(uploadId, {
+      uploadId,
+      partPath,
+      destPath,
+      targetDir,
+      relativePath,
+      totalSize: Number(totalSize) || 0,
+      bytesReceived: 0,
+      createdAt: now,
+      updatedAt: now
+    });
+
+    res.json({ success: true, uploadId, destPath });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message || 'Failed to initialize upload session' });
+  }
+});
+
+// Upload a single raw binary chunk at exact byte offset (idempotent for retries)
+app.post(
+  '/api/files/upload/chunk',
+  express.raw({ type: 'application/octet-stream', limit: '32mb' }),
+  async (req: Request, res: Response) => {
+    try {
+      const uploadId = (req.headers['x-upload-id'] as string) || (req.query.uploadId as string);
+      const offsetRaw = (req.headers['x-chunk-offset'] as string) ?? (req.query.offset as string);
+      const chunkIndex = Number((req.headers['x-chunk-index'] as string) ?? (req.query.chunkIndex as string) ?? 0);
+
+      if (!uploadId || !chunkUploadSessions.has(uploadId)) {
+        return res.status(404).json({ error: 'Upload session not found or expired' });
+      }
+      const session = chunkUploadSessions.get(uploadId)!;
+      const offset = Number(offsetRaw);
+      if (!Number.isFinite(offset) || offset < 0) {
+        return res.status(400).json({ error: 'Invalid chunk offset' });
+      }
+
+      const chunkBuffer = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      if (chunkBuffer.length > 0) {
+        const fh = await fsPromises.open(session.partPath, 'r+');
+        try {
+          await fh.write(chunkBuffer, 0, chunkBuffer.length, offset);
+        } finally {
+          await fh.close();
+        }
+      }
+
+      session.bytesReceived = Math.max(session.bytesReceived, offset + chunkBuffer.length);
+      session.updatedAt = Date.now();
+
+      res.json({
+        success: true,
+        uploadId,
+        chunkIndex,
+        bytesReceived: session.bytesReceived
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message || 'Failed to write chunk' });
+    }
+  }
+);
+
+// Finalize a chunked upload session and atomically move into destination
+app.post('/api/files/upload/complete', async (req: Request, res: Response) => {
+  try {
+    const { uploadId } = req.body || {};
+    if (!uploadId || !chunkUploadSessions.has(uploadId)) {
+      return res.status(404).json({ error: 'Upload session not found or expired' });
+    }
+    const session = chunkUploadSessions.get(uploadId)!;
+    chunkUploadSessions.delete(uploadId);
+
+    const stat = await fsPromises.stat(session.partPath);
+    if (session.totalSize > 0 && stat.size !== session.totalSize) {
+      await fsPromises.unlink(session.partPath).catch(() => {});
+      return res.status(400).json({
+        error: `Incomplete upload: expected ${session.totalSize} bytes, got ${stat.size} bytes`
+      });
+    }
+
+    await safeMoveFileAsync(session.partPath, session.destPath);
+    res.json({
+      success: true,
+      destPath: session.destPath,
+      relativePath: session.relativePath,
+      size: stat.size
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message || 'Failed to finalize upload' });
+  }
+});
+
+// Abort and clean up a cancelled/failed chunked upload session
+app.post('/api/files/upload/abort', async (req: Request, res: Response) => {
+  const { uploadId } = req.body || {};
+  if (uploadId && chunkUploadSessions.has(uploadId)) {
+    const session = chunkUploadSessions.get(uploadId)!;
+    chunkUploadSessions.delete(uploadId);
+    await fsPromises.unlink(session.partPath).catch(() => {});
+  }
+  res.json({ success: true });
 });
 
 app.get('/api/files/download', async (req: Request, res: Response) => {
@@ -3758,8 +3991,24 @@ function attachBackgroundTaskListeners(
   });
 }
 
-app.post('/api/processes/run-background', tempUpload.any() as any, async (req: Request, res: Response) => {
-  const { name, command, sourceType, githubUrl, installRequirements, cwd, targetDir } = req.body;
+// Resolve and ensure target directory for chunked process uploads
+app.post('/api/processes/prepare-upload', async (req: Request, res: Response) => {
+  try {
+    const { targetDir } = req.body || {};
+    const resolvedDir = path.resolve(
+      typeof targetDir === 'string' && targetDir.trim()
+        ? targetDir.trim()
+        : path.join(process.cwd(), `deploy_${Date.now()}`)
+    );
+    await fsPromises.mkdir(resolvedDir, { recursive: true });
+    res.json({ success: true, resolvedDir });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message || 'Failed to prepare upload directory' });
+  }
+});
+
+app.post('/api/processes/run-background', runMulter(tempUpload.any()), async (req: Request, res: Response) => {
+  const { name, command, sourceType, githubUrl, installRequirements, cwd, targetDir, alreadyUploaded, uploadedFileCount } = req.body;
   if (!command && sourceType !== 'github') return res.status(400).json({ error: 'Command required' });
 
   const files = (req.files || []) as Express.Multer.File[];
@@ -3784,17 +4033,17 @@ app.post('/api/processes/run-background', tempUpload.any() as any, async (req: R
   let finalCommand = command || 'python3 main.py';
 
   try {
-    // 1. Handle source (ZIP upload, Files/Folder upload, or GitHub URL)
+    // 1. Handle source (ZIP upload, Files/Folder upload, already-uploaded dir, or GitHub URL)
     if (sourceType === 'zip') {
       const zipFile = files.find(f => f.fieldname === 'zipFile');
       if (zipFile) {
         const zipPath = zipFile.path;
-        const originalName = zipFile.originalname || 'project.zip';
+        const originalName = decodeUploadFilename(zipFile.originalname || 'project.zip');
         const baseName = path.basename(originalName, path.extname(originalName)).replace(/[^a-zA-Z0-9_-]/g, '_');
         const projectDirName = baseName || `proj_${Date.now()}`;
         workDir = targetDir || req.body.targetPath ? path.resolve(targetDir || req.body.targetPath) : path.join(process.cwd(), projectDirName);
 
-        fs.mkdirSync(workDir, { recursive: true });
+        await fsPromises.mkdir(workDir, { recursive: true });
         logs.push(`[${new Date().toLocaleTimeString()}] Extracting ZIP archive into folder: ${workDir}...\n`);
         
         try {
@@ -3804,23 +4053,34 @@ app.post('/api/processes/run-background', tempUpload.any() as any, async (req: R
           await execAsync(`unzip -o "${zipPath}" -d "${workDir}"`);
         }
 
-        try { fs.unlinkSync(zipPath); } catch {}
+        await fsPromises.unlink(zipPath).catch(() => {});
       }
     } else if (sourceType === 'files') {
-      const finalTargetDir = targetDir || req.body.targetPath || path.join(process.cwd(), `deploy_${Date.now()}`);
-      workDir = finalTargetDir;
-      const filesToUpload = files.filter(f => f.fieldname === 'files');
-      const filePaths = JSON.parse(req.body.filePaths || '[]');
-      
-      fs.mkdirSync(workDir, { recursive: true });
-      logs.push(`[${new Date().toLocaleTimeString()}] Saving ${filesToUpload.length} uploaded files/folders to ${workDir}...\n`);
-      
-      for (let i = 0; i < filesToUpload.length; i++) {
-        const file = filesToUpload[i];
-        const relativePath = filePaths[i] || file.originalname;
-        const destPath = path.join(workDir, relativePath);
-        fs.mkdirSync(path.dirname(destPath), { recursive: true });
-        safeMoveFile(file.path, destPath);
+      const rawTarget = targetDir || req.body.targetPath || path.join(process.cwd(), `deploy_${Date.now()}`);
+      workDir = path.resolve(rawTarget);
+      await fsPromises.mkdir(workDir, { recursive: true });
+
+      if (alreadyUploaded === 'true' || alreadyUploaded === true) {
+        const countLabel = uploadedFileCount ? `${uploadedFileCount} ` : '';
+        logs.push(`[${new Date().toLocaleTimeString()}] Using ${countLabel}uploaded files/folders in ${workDir}...\n`);
+      } else {
+        const filesToUpload = files.filter(f => f.fieldname === 'files');
+        let filePaths: string[] = [];
+        try {
+          const parsed = JSON.parse(req.body.filePaths || '[]');
+          if (Array.isArray(parsed)) filePaths = parsed;
+        } catch {
+          filePaths = [];
+        }
+
+        logs.push(`[${new Date().toLocaleTimeString()}] Saving ${filesToUpload.length} uploaded files/folders to ${workDir}...\n`);
+        
+        for (let i = 0; i < filesToUpload.length; i++) {
+          const file = filesToUpload[i];
+          const relativePath = filePaths[i] || decodeUploadFilename(file.originalname);
+          const destPath = resolveSafeUploadDest(workDir, relativePath);
+          await safeMoveFileAsync(file.path, destPath);
+        }
       }
     } else if (sourceType === 'github' && githubUrl) {
       workDir = await cloneOrUpdateGithubRepo(githubUrl, targetDir || req.body.targetPath, logs);
@@ -3884,6 +4144,9 @@ app.post('/api/processes/run-background', tempUpload.any() as any, async (req: R
 
     res.json({ success: true, task: taskData });
   } catch (err: any) {
+    for (const file of files) {
+      fsPromises.unlink(file.path).catch(() => {});
+    }
     res.status(500).json({ error: err.message });
   }
 });
@@ -4012,8 +4275,8 @@ app.post('/api/processes/restart', async (req: Request, res: Response) => {
   }
 });
 
-app.post('/api/processes/update', upload.any() as any, async (req: Request, res: Response) => {
-  const { id, sourceType, githubUrl, installRequirements, command } = req.body;
+app.post('/api/processes/update', runMulter(tempUpload.any()), async (req: Request, res: Response) => {
+  const { id, sourceType, githubUrl, installRequirements, command, alreadyUploaded, uploadedFileCount } = req.body;
   if (!id || !backgroundTasks.has(id)) {
     return res.status(404).json({ error: 'Task not found' });
   }
@@ -4021,6 +4284,7 @@ app.post('/api/processes/update', upload.any() as any, async (req: Request, res:
   const item = backgroundTasks.get(id)!;
   const taskData = item.task;
   let workDir = taskData.cwd;
+  const files = (req.files || []) as Express.Multer.File[];
 
   // 1. Terminate the existing running process FIRST
   taskData.logs.push(`[${new Date().toLocaleTimeString()}] Stopping running process instance for update...\n`);
@@ -4033,30 +4297,39 @@ app.post('/api/processes/update', upload.any() as any, async (req: Request, res:
   taskData.logs.push(`[${new Date().toLocaleTimeString()}] Updating project source code...\n`);
 
   try {
-    const files = (req.files || []) as Express.Multer.File[];
     if (sourceType === 'zip') {
       const file = files.find(f => f.fieldname === 'zipFile');
       if (file) {
         const zipPath = file.path;
-        fs.mkdirSync(workDir, { recursive: true });
+        await fsPromises.mkdir(workDir, { recursive: true });
         taskData.logs.push(`[${new Date().toLocaleTimeString()}] Extracting updated ZIP archive into ${workDir}...\n`);
         try {
           await execAsync(`python3 -c "import zipfile; zipfile.ZipFile('${zipPath}', 'r').extractall('${workDir}')"`);
         } catch (err: any) {
           await execAsync(`unzip -o "${zipPath}" -d "${workDir}"`);
         }
-        try { fs.unlinkSync(zipPath); } catch {}
+        await fsPromises.unlink(zipPath).catch(() => {});
       }
     } else if (sourceType === 'files') {
-      const filesToUpload = files.filter(f => f.fieldname === 'files');
-      const filePaths = JSON.parse(req.body.filePaths || '[]');
-      fs.mkdirSync(workDir, { recursive: true });
-      for (let i = 0; i < filesToUpload.length; i++) {
-        const file = filesToUpload[i];
-        const relativePath = filePaths[i] || file.originalname;
-        const destPath = path.join(workDir, relativePath);
-        fs.mkdirSync(path.dirname(destPath), { recursive: true });
-        safeMoveFile(file.path, destPath);
+      await fsPromises.mkdir(workDir, { recursive: true });
+      if (alreadyUploaded === 'true' || alreadyUploaded === true) {
+        const countLabel = uploadedFileCount ? `${uploadedFileCount} ` : '';
+        taskData.logs.push(`[${new Date().toLocaleTimeString()}] Applied ${countLabel}uploaded updated files in ${workDir}...\n`);
+      } else {
+        const filesToUpload = files.filter(f => f.fieldname === 'files');
+        let filePaths: string[] = [];
+        try {
+          const parsed = JSON.parse(req.body.filePaths || '[]');
+          if (Array.isArray(parsed)) filePaths = parsed;
+        } catch {
+          filePaths = [];
+        }
+        for (let i = 0; i < filesToUpload.length; i++) {
+          const file = filesToUpload[i];
+          const relativePath = filePaths[i] || decodeUploadFilename(file.originalname);
+          const destPath = resolveSafeUploadDest(workDir, relativePath);
+          await safeMoveFileAsync(file.path, destPath);
+        }
       }
     } else if (sourceType === 'github' && githubUrl) {
       workDir = await cloneOrUpdateGithubRepo(githubUrl, workDir, taskData.logs);
@@ -4105,6 +4378,9 @@ app.post('/api/processes/update', upload.any() as any, async (req: Request, res:
     child.unref();
     res.json({ success: true, task: taskData });
   } catch (err: any) {
+    for (const file of files) {
+      fsPromises.unlink(file.path).catch(() => {});
+    }
     taskData.status = 'failed';
     taskData.logs.push(`Update error: ${err.message}\n`);
     res.status(500).json({ error: err.message, task: taskData });
@@ -8107,7 +8383,7 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`ServerDash running on http://0.0.0.0:${PORT}`);
     // Auto-verify and install prerequisites on startup
     ensurePrerequisitesOnBoot();
@@ -8118,6 +8394,10 @@ async function startServer() {
       addPoTokenLog('سرویس PO Token در حالت پیش‌فرض خاموش است.');
     }
   });
+  // Disable strict request timeout so large/long uploads never drop prematurely
+  server.requestTimeout = 0;
+  server.headersTimeout = 120_000;
+  server.keepAliveTimeout = 65_000;
 }
 
 startServer();

@@ -49,6 +49,14 @@ import { DeleteConfirmModal } from './DeleteConfirmModal';
 import { UndoToast } from './UndoToast';
 import { ArchiveViewerModal } from './ArchiveViewerModal';
 import { MediaViewerModal, isMediaFile, getMediaType } from './MediaViewerModal';
+import { UploadProgressBar } from './UploadProgressBar';
+import {
+  collectFilesFromDataTransfer,
+  isUploadCancelledError,
+  uploadFilesWithProgress,
+  UploadFileItem,
+  UploadProgressState
+} from '../utils/chunkedUploader';
 import { Image as ImageIcon, Film, Music } from 'lucide-react';
 
 interface FileImageThumbnailProps {
@@ -120,7 +128,8 @@ export const FileManager: React.FC<FileManagerProps> = ({ token, lang }) => {
   const [chmodItem, setChmodItem] = useState<{ path: string; mode: string } | null>(null);
   const [renameItem, setRenameItem] = useState<{ oldPath: string; newName: string } | null>(null);
   const [isUploading, setIsUploading] = useState(false);
-  const [uploadStatus, setUploadStatus] = useState<string>('');
+  const [uploadProgress, setUploadProgress] = useState<UploadProgressState | null>(null);
+  const uploadAbortRef = React.useRef<AbortController | null>(null);
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
   const [isDirectUploadModalOpen, setIsDirectUploadModalOpen] = useState(false);
@@ -425,49 +434,83 @@ export const FileManager: React.FC<FileManagerProps> = ({ token, lang }) => {
     fetchTableData();
   }, [selectedDbTable, viewingDbFile, token]);
 
-  const processUploadFiles = async (filesList: File[]) => {
-    if (!filesList || filesList.length === 0) return;
-    setIsUploading(true);
-    setUploadStatus(`در حال آماده‌سازی ${filesList.length} فایل...`);
+  const handleCancelUpload = () => {
+    uploadAbortRef.current?.abort();
+  };
 
-    const batchSize = 30; // 30 files per request chunk
-    let uploadedCount = 0;
+  const processUploadFiles = async (filesList: UploadFileItem[]) => {
+    if (!filesList || filesList.length === 0) return;
+
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
+    setIsUploading(true);
+
+    const totalBytes = filesList.reduce((sum, item) => sum + (item.file.size || 0), 0);
+    setUploadProgress({
+      phase: 'preparing',
+      percent: 0,
+      loadedBytes: 0,
+      totalBytes,
+      uploadedFiles: 0,
+      totalFiles: filesList.length,
+      currentFileName: filesList[0].relativePath,
+      speedBytesPerSec: 0,
+      etaSeconds: null
+    });
 
     try {
-      for (let i = 0; i < filesList.length; i += batchSize) {
-        const batch = filesList.slice(i, i + batchSize);
-        const formData = new FormData();
+      const result = await uploadFilesWithProgress({
+        files: filesList,
+        targetDir: currentPath,
+        token,
+        signal: controller.signal,
+        onProgress: (state) => setUploadProgress(state)
+      });
 
-        batch.forEach((file) => {
-          const relativePath = (file as any).webkitRelativePath || file.name;
-          formData.append('files', file, relativePath);
-        });
-
-        setUploadStatus(`در حال آپلود ${Math.min(i + batch.length, filesList.length)} از ${filesList.length} فایل...`);
-
-        const res = await fetch(`/api/files/upload?targetDir=${encodeURIComponent(currentPath)}`, {
-          method: 'POST',
-          headers: {
-            'x-auth-token': token || ''
-          },
-          body: formData
-        });
-
-        if (!res.ok) {
-          throw new Error('Upload failed');
-        }
-
-        uploadedCount += batch.length;
-      }
-
-      setUploadStatus(`${uploadedCount} فایل با موفقیت آپلود شد`);
+      setUploadProgress({
+        phase: 'done',
+        percent: 100,
+        loadedBytes: result.totalBytes,
+        totalBytes: result.totalBytes,
+        uploadedFiles: result.uploadedFiles,
+        totalFiles: filesList.length,
+        currentFileName: '',
+        speedBytesPerSec: 0,
+        etaSeconds: 0
+      });
       fetchFiles(currentPath);
-      setTimeout(() => setUploadStatus(''), 3500);
-    } catch (err) {
-      alert('خطا در آپلود فایل‌ها');
-      setUploadStatus('خطا در آپلود');
-      setTimeout(() => setUploadStatus(''), 3500);
+      setTimeout(() => {
+        setUploadProgress((prev) => (prev?.phase === 'done' ? null : prev));
+      }, 4000);
+    } catch (err: any) {
+      if (isUploadCancelledError(err)) {
+        setUploadProgress((prev) => ({
+          phase: 'cancelled',
+          percent: prev?.percent ?? 0,
+          loadedBytes: prev?.loadedBytes ?? 0,
+          totalBytes,
+          uploadedFiles: prev?.uploadedFiles ?? 0,
+          totalFiles: filesList.length,
+          currentFileName: '',
+          speedBytesPerSec: 0,
+          etaSeconds: null
+        }));
+      } else {
+        setUploadProgress((prev) => ({
+          phase: 'error',
+          percent: prev?.percent ?? 0,
+          loadedBytes: prev?.loadedBytes ?? 0,
+          totalBytes,
+          uploadedFiles: prev?.uploadedFiles ?? 0,
+          totalFiles: filesList.length,
+          currentFileName: '',
+          speedBytesPerSec: 0,
+          etaSeconds: null,
+          error: err?.message || (lang === 'fa' ? 'خطا در آپلود فایل‌ها' : 'Upload failed')
+        }));
+      }
     } finally {
+      uploadAbortRef.current = null;
       setIsUploading(false);
     }
   };
@@ -489,62 +532,9 @@ export const FileManager: React.FC<FileManagerProps> = ({ token, lang }) => {
     e.stopPropagation();
     setIsDragging(false);
 
-    const items = e.dataTransfer.items;
-    if (!items) {
-      if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-        processUploadFiles(Array.from(e.dataTransfer.files));
-      }
-      return;
-    }
-
-    const files: File[] = [];
-    const traverseEntry = async (entry: any, pathPrefix = '') => {
-      if (entry.isFile) {
-        return new Promise<void>((resolve) => {
-          entry.file((file: File) => {
-            const relPath = pathPrefix ? `${pathPrefix}/${file.name}` : file.name;
-            Object.defineProperty(file, 'webkitRelativePath', {
-              value: relPath,
-              writable: true
-            });
-            files.push(file);
-            resolve();
-          });
-        });
-      } else if (entry.isDirectory) {
-        const dirReader = entry.createReader();
-        const readEntries = (): Promise<any[]> => {
-          return new Promise((resolve) => {
-            dirReader.readEntries((entries: any[]) => resolve(entries));
-          });
-        };
-        let entries = await readEntries();
-        while (entries.length > 0) {
-          for (const childEntry of entries) {
-            await traverseEntry(childEntry, pathPrefix ? `${pathPrefix}/${entry.name}` : entry.name);
-          }
-          entries = await readEntries();
-        }
-      }
-    };
-
-    const promises: Promise<void>[] = [];
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i];
-      const entry = item.webkitGetAsEntry ? item.webkitGetAsEntry() : null;
-      if (entry) {
-        promises.push(traverseEntry(entry));
-      } else {
-        const file = item.getAsFile();
-        if (file) files.push(file);
-      }
-    }
-
-    await Promise.all(promises);
-    if (files.length > 0) {
-      processUploadFiles(files);
-    } else if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      processUploadFiles(Array.from(e.dataTransfer.files));
+    const collected = await collectFilesFromDataTransfer(e.dataTransfer);
+    if (collected.length > 0) {
+      processUploadFiles(collected);
     }
   };
 
@@ -1240,12 +1230,16 @@ export const FileManager: React.FC<FileManagerProps> = ({ token, lang }) => {
         </div>
       )}
 
-      {/* Upload Status Alert Bar */}
-      {uploadStatus && (
-        <div className="p-2.5 sm:p-3 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-400 text-xs font-medium flex items-center gap-2 animate-pulse">
-          <RefreshCw className={`h-4 w-4 text-blue-400 ${isUploading ? 'animate-spin' : ''}`} />
-          <span>{uploadStatus}</span>
-        </div>
+      {/* Upload Progress Bar */}
+      {uploadProgress && (
+        <UploadProgressBar
+          progress={uploadProgress}
+          lang={lang}
+          accent="blue"
+          variant="auto"
+          onCancel={isUploading ? handleCancelUpload : undefined}
+          onDismiss={!isUploading ? () => setUploadProgress(null) : undefined}
+        />
       )}
 
       {/* Bulk Actions Bar */}
