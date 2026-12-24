@@ -182,7 +182,8 @@ function resolveSafeUploadDest(baseDir: string, relativePath: string): string {
   return destPath;
 }
 
-const PORT = Number(process.env.PORT || process.env.SERVER_PORT || 3000);
+const PORT = Number(process.env.SERVER_PORT || 3000);
+const PLATFORM_PORT = Number(process.env.PORT || 0);
 const app = express();
 
 app.use(cors({
@@ -6084,7 +6085,8 @@ print("Download Link:", stream.url[:80])`;
       let ytdlpTested = false;
       let ytdlpFormat = '';
       try {
-        const { stdout } = await execAsync(`python3 -m yt_dlp --simulate --print "%(format)s" "${videoUrl}" 2>&1`);
+        const ytPrefix = getYtDlpPrefixArgs();
+        const { stdout } = await execFileAsync('python3', [...ytPrefix, '--simulate', '--print', '%(format)s', videoUrl], { timeout: 20000 });
         ytdlpTested = true;
         ytdlpFormat = stdout.trim().split('\n').pop() || '';
       } catch {}
@@ -6479,7 +6481,8 @@ app.post('/api/downloader/clear-cache', async (req: Request, res: Response) => {
 
     // 3. Clear yt-dlp disk cache
     try {
-      await execAsync('python3 -m yt_dlp --rm-cache-dir 2>/dev/null || true');
+      const ytPrefix = getYtDlpPrefixArgs();
+      await execFileAsync('python3', [...ytPrefix, '--rm-cache-dir'], { timeout: 10000 }).catch(() => {});
     } catch {}
 
     // 4. Remove user cache folders if present
@@ -6676,11 +6679,27 @@ async function getPytubefixVideoDetails(trimmedUrl: string, poPort: string, vpn:
   return details;
 }
 
+let _ytDlpPrefixCache: string[] | null = null;
+function getYtDlpPrefixArgs(): string[] {
+  if (_ytDlpPrefixCache) return _ytDlpPrefixCache;
+  const localZipapp = path.join(process.cwd(), 'telegram_bot', 'bin', 'yt-dlp');
+  try {
+    const { execFileSync } = req('child_process');
+    execFileSync('python3', ['-c', 'import yt_dlp'], { timeout: 3000, stdio: 'ignore' });
+    _ytDlpPrefixCache = ['-m', 'yt_dlp'];
+    return _ytDlpPrefixCache;
+  } catch {}
+  if (fs.existsSync(localZipapp)) {
+    return [localZipapp];
+  }
+  return ['-m', 'yt_dlp'];
+}
+
 // Helper for yt-dlp video details
 async function getYtDlpVideoDetails(trimmedUrl: string, poPort: string, vpn: any, vpnEnv: any): Promise<YouTubeVideoDetails> {
   const nodePath = process.execPath || '/usr/local/bin/node';
   const args = [
-    '-m', 'yt_dlp',
+    ...getYtDlpPrefixArgs(),
     '--no-cache-dir',
     '--dump-single-json',
     '--simulate',
@@ -7125,7 +7144,7 @@ app.post('/api/youtube/subtitle/download', async (req: Request, res: Response) =
         const tempPrefix = path.join(os.tmpdir(), `ytsub_${Date.now()}`);
         const nodePath = process.execPath || '/usr/local/bin/node';
         const ytdlpArgs = [
-          '-m', 'yt_dlp',
+          ...getYtDlpPrefixArgs(),
           '--no-cache-dir',
           '--skip-download',
           '--no-playlist',
@@ -7319,7 +7338,7 @@ app.post('/api/youtube/download', async (req: Request, res: Response) => {
       const outputTemplate = path.join(YOUTUBE_DOWNLOADS_DIR, `${sanitizedTitle}-%(id)s.%(ext)s`);
 
       childArgs = [
-        '-m', 'yt_dlp',
+        ...getYtDlpPrefixArgs(),
         '--no-cache-dir',
         '--newline',
         '--no-playlist',
@@ -8352,6 +8371,38 @@ async function ensurePrerequisitesOnBoot() {
       }
     } catch {}
 
+    // Ensure yt-dlp is available for python3 -m yt_dlp even in pip-less environments
+    try {
+      const ytDlpBin = path.join(process.cwd(), 'telegram_bot', 'bin', 'yt-dlp');
+      let hasSystemYtDlp = false;
+      try {
+        await execFileAsync('python3', ['-c', 'import yt_dlp'], { timeout: 3000 });
+        hasSystemYtDlp = true;
+      } catch {}
+
+      if (!hasSystemYtDlp) {
+        if (!fs.existsSync(ytDlpBin) || fs.statSync(ytDlpBin).size < 100_000) {
+          fs.mkdirSync(path.dirname(ytDlpBin), { recursive: true });
+          const resp = await fetch('https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp', {
+            signal: AbortSignal.timeout(30_000)
+          });
+          if (resp.ok) {
+            const buf = Buffer.from(await resp.arrayBuffer());
+            if (buf.length > 100_000) {
+              const tmpYt = `${ytDlpBin}.tmp.${process.pid}`;
+              fs.writeFileSync(tmpYt, buf, { mode: 0o755 });
+              fs.renameSync(tmpYt, ytDlpBin);
+            }
+          }
+        }
+        if (fs.existsSync(ytDlpBin)) {
+          _ytDlpPrefixCache = null;
+        }
+      }
+    } catch (ytErr: any) {
+      console.warn('[Prerequisites] yt-dlp bootstrap notice:', ytErr?.message || ytErr);
+    }
+
     // Auto-start local Bot API server if binary + saved/env credentials are present and not yet running
     if ((process.env.BOT_API_ENABLED ?? '1') !== '0' && process.env.BOT_API_ENABLED !== 'false') {
       const creds = resolveLocalBotApiCredentials();
@@ -8398,6 +8449,18 @@ async function startServer() {
   server.requestTimeout = 0;
   server.headersTimeout = 120_000;
   server.keepAliveTimeout = 65_000;
+
+  if (PLATFORM_PORT > 0 && PLATFORM_PORT !== PORT) {
+    const platformServer = app.listen(PLATFORM_PORT, '0.0.0.0', () => {
+      console.log(`ServerDash also listening on platform port http://0.0.0.0:${PLATFORM_PORT}`);
+    });
+    platformServer.on('error', (err: any) => {
+      console.warn(`Could not bind platform port ${PLATFORM_PORT}:`, err?.message || err);
+    });
+    platformServer.requestTimeout = 0;
+    platformServer.headersTimeout = 120_000;
+    platformServer.keepAliveTimeout = 65_000;
+  }
 }
 
 startServer();

@@ -67,6 +67,7 @@ def get_v2ray_bin() -> str:
             xray_path.chmod(0o755)
             return str(xray_path.resolve())
 
+        import platform
         import urllib.request
         import zipfile
         logger.info("Downloading Xray-core automatically...")
@@ -74,12 +75,25 @@ def get_v2ray_bin() -> str:
         tmp_extract_dir.mkdir(parents=True, exist_ok=True)
         zip_path = tmp_extract_dir / "xray.zip"
 
-        req = urllib.request.Request(
-            "https://github.com/XTLS/Xray-core/releases/latest/download/Xray-linux-64.zip",
-            headers={"User-Agent": "Mozilla/5.0"}
-        )
-        with urllib.request.urlopen(req, timeout=30) as resp, open(zip_path, "wb") as out_f:
-            shutil.copyfileobj(resp, out_f)
+        machine = platform.machine().lower()
+        xray_arch = "arm64-v8a" if machine in ("aarch64", "arm64") else "64"
+        xray_urls = [
+            f"https://github.com/XTLS/Xray-core/releases/download/v26.6.27/Xray-linux-{xray_arch}.zip",
+            f"https://github.com/XTLS/Xray-core/releases/download/v26.3.27/Xray-linux-{xray_arch}.zip",
+            f"https://github.com/XTLS/Xray-core/releases/latest/download/Xray-linux-{xray_arch}.zip",
+        ]
+        downloaded = False
+        for url in xray_urls:
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req, timeout=30) as resp, open(zip_path, "wb") as out_f:
+                    shutil.copyfileobj(resp, out_f)
+                downloaded = True
+                break
+            except Exception:
+                continue
+        if not downloaded:
+            raise RuntimeError("Failed to download Xray-core from GitHub releases")
 
         with zipfile.ZipFile(zip_path, 'r') as zip_ref:
             zip_ref.extractall(tmp_extract_dir)
@@ -113,6 +127,94 @@ def get_v2ray_bin() -> str:
         if (BASE_DIR / "bin" / "xray").is_file():
             return str((BASE_DIR / "bin" / "xray").resolve())
         return "/usr/local/bin/xray"
+
+
+_XRAY_FLAT_SETTINGS_CACHE: Dict[str, bool] = {}
+_YTDLP_DOWNLOAD_LOCK = None
+
+
+def _get_ytdlp_lock():
+    global _YTDLP_DOWNLOAD_LOCK
+    if _YTDLP_DOWNLOAD_LOCK is None:
+        import threading
+        _YTDLP_DOWNLOAD_LOCK = threading.Lock()
+    return _YTDLP_DOWNLOAD_LOCK
+
+
+def get_ytdlp_cmd() -> List[str]:
+    """پیدا کردن yt-dlp یا دانلود خودکار نسخه standalone در صورت عدم وجود"""
+    import shutil
+    import importlib.util
+
+    found_bin = shutil.which("yt-dlp")
+    if found_bin and os.access(found_bin, os.X_OK):
+        return [found_bin]
+
+    for cand in ("/usr/local/bin/yt-dlp", "/usr/bin/yt-dlp", str(BASE_DIR / "bin" / "yt-dlp")):
+        p = Path(cand)
+        if p.is_file() and p.stat().st_size > 100_000:
+            try:
+                if not os.access(p, os.X_OK):
+                    p.chmod(0o755)
+            except Exception:
+                pass
+            return [sys.executable, str(p.resolve())]
+
+    if importlib.util.find_spec("yt_dlp") is not None:
+        return [sys.executable, "-m", "yt_dlp"]
+
+    lock = _get_ytdlp_lock()
+    with lock:
+        local_bin = BASE_DIR / "bin" / "yt-dlp"
+        if local_bin.is_file() and local_bin.stat().st_size > 100_000:
+            return [sys.executable, str(local_bin.resolve())]
+
+        try:
+            import urllib.request
+            local_bin.parent.mkdir(parents=True, exist_ok=True)
+            tmp_file = local_bin.parent / f"yt-dlp.tmp.{os.getpid()}.{int(time.time() * 1000)}"
+            req = urllib.request.Request(
+                "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp",
+                headers={"User-Agent": "Mozilla/5.0"},
+            )
+            with urllib.request.urlopen(req, timeout=45) as resp, open(tmp_file, "wb") as out_f:
+                shutil.copyfileobj(resp, out_f)
+            tmp_file.chmod(0o755)
+            shutil.move(str(tmp_file), str(local_bin))
+            try:
+                if not Path("/usr/local/bin/yt-dlp").exists():
+                    os.symlink(str(local_bin.resolve()), "/usr/local/bin/yt-dlp")
+            except Exception:
+                pass
+            return [sys.executable, str(local_bin.resolve())]
+        except Exception as e:
+            logger.error(f"Auto-download yt-dlp failed: {e}")
+            return [sys.executable, "-m", "yt_dlp"]
+
+
+def uses_flat_outbound_settings(v2ray_bin: Optional[str] = None) -> bool:
+    """Xray 26.7+ removed settings.vnext / settings.servers in favor of flat settings."""
+    bin_path = v2ray_bin or get_v2ray_bin()
+    if bin_path in _XRAY_FLAT_SETTINGS_CACHE:
+        return _XRAY_FLAT_SETTINGS_CACHE[bin_path]
+    is_flat = False
+    try:
+        res = subprocess.run(
+            [bin_path, "version"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+        )
+        out = (res.stdout or "") + "\n" + (res.stderr or "")
+        m = re.search(r"Xray\s+(\d+)\.(\d+)", out, re.IGNORECASE)
+        if m:
+            major, minor = int(m.group(1)), int(m.group(2))
+            if major > 26 or (major == 26 and minor >= 7):
+                is_flat = True
+    except Exception:
+        pass
+    _XRAY_FLAT_SETTINGS_CACHE[bin_path] = is_flat
+    return is_flat
 
 # ---- مدل داده کانفیگ ----
 def _default_store() -> dict:
@@ -378,12 +480,20 @@ class VPNManager:
             # بررسی crash سریع (1 ثانیه)
             try:
                 await asyncio.wait_for(proc.wait(), timeout=1.0)
-                stderr_out = (await proc.stderr.read()).decode("utf-8", errors="ignore")
-                return None, 0, f"❌ v2ray crash کرد: {stderr_out[:200]}"
+                stdout_out = (await proc.stdout.read()).decode("utf-8", errors="ignore") if proc.stdout else ""
+                stderr_out = (await proc.stderr.read()).decode("utf-8", errors="ignore") if proc.stderr else ""
+                combined_err = self._extract_xray_error(stdout_out, stderr_out)
+                return None, 0, f"❌ v2ray crash کرد: {combined_err[:240]}"
             except asyncio.TimeoutError:
                 pass  # هنوز در حال اجراست
 
             await asyncio.sleep(0.5)
+
+            if proc.returncode is not None:
+                stdout_out = (await proc.stdout.read()).decode("utf-8", errors="ignore") if proc.stdout else ""
+                stderr_out = (await proc.stderr.read()).decode("utf-8", errors="ignore") if proc.stderr else ""
+                combined_err = self._extract_xray_error(stdout_out, stderr_out)
+                return None, 0, f"❌ v2ray crash کرد: {combined_err[:240]}"
 
             # بررسی listen بودن پورت
             import socket as _socket
@@ -403,6 +513,17 @@ class VPNManager:
         finally:
             if tmp_path.exists():
                 tmp_path.unlink()
+
+    @staticmethod
+    def _extract_xray_error(stdout_out: str, stderr_out: str) -> str:
+        combined = "\n".join(part.strip() for part in (stderr_out, stdout_out) if part and part.strip())
+        if not combined:
+            return "خروجی خطا خالی است"
+        for line in reversed(combined.splitlines()):
+            if "failed to start" in line.lower() or "error" in line.lower():
+                return line.strip()
+        lines = [l.strip() for l in combined.splitlines() if l.strip()]
+        return lines[-1] if lines else combined
 
     async def _kill_test_proc(self, proc: Optional[asyncio.subprocess.Process]):
         """پروسه تست رو خاموش کن"""
@@ -641,7 +762,7 @@ class VPNManager:
             # فاز ۲: اجرای سبک yt-dlp با کمترین سربار حافظه و پردازنده
             # -------------------------------------------------------------
             import shutil
-            ytdlp_cmd = ["yt-dlp"] if shutil.which("yt-dlp") else [sys.executable, "-m", "yt_dlp"]
+            ytdlp_cmd = await asyncio.to_thread(get_ytdlp_cmd)
 
             cmd = ytdlp_cmd + [
                 "--proxy", f"socks5://127.0.0.1:{port}",
@@ -657,8 +778,11 @@ class VPNManager:
                 "--fragment-retries", "1",
                 "--downloader-args", "ffmpeg_i:-threads 1",
                 "-o", str(out_file),
-                video_url.strip() or "https://youtu.be/bL7rIsAt0P0?is=xZiN13Z4w_6M877R"
             ]
+            node_bin = shutil.which("node")
+            if node_bin:
+                cmd.extend(["--js-runtimes", f"node:{node_bin}"])
+            cmd.append(video_url.strip() or "https://youtu.be/bL7rIsAt0P0?is=xZiN13Z4w_6M877R")
 
             env = os.environ.copy()
             env["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -1053,7 +1177,8 @@ class VPNManager:
         # اگر JSON مستقیم بود
         if raw.startswith("{"):
             try:
-                return json.loads(raw)
+                parsed_json = json.loads(raw)
+                return self._normalize_config_for_xray(parsed_json)
             except Exception:
                 return None
 
@@ -1075,10 +1200,49 @@ class VPNManager:
 
         return None
 
+    def _normalize_config_for_xray(self, cfg: dict) -> dict:
+        """تبدیل خودکار کانفیگ‌های قدیمی vnext/servers به ساختار flat برای Xray 26+"""
+        if not isinstance(cfg, dict) or not uses_flat_outbound_settings():
+            return cfg
+        normalized = json.loads(json.dumps(cfg))
+        for ob in normalized.get("outbounds", []):
+            if not isinstance(ob, dict):
+                continue
+            proto = ob.get("protocol", "")
+            settings = ob.get("settings")
+            if isinstance(settings, dict):
+                if proto in ("vmess", "vless") and isinstance(settings.get("vnext"), list) and settings["vnext"]:
+                    node = settings["vnext"][0] or {}
+                    flat = {
+                        "address": node.get("address", ""),
+                        "port": node.get("port", 443),
+                    }
+                    users = node.get("users") or []
+                    if users and isinstance(users[0], dict):
+                        for k, v in users[0].items():
+                            flat[k] = v
+                    ob["settings"] = flat
+                elif proto in ("trojan", "shadowsocks") and isinstance(settings.get("servers"), list) and settings["servers"]:
+                    srv = settings["servers"][0] or {}
+                    ob["settings"] = dict(srv)
+
+            stream = ob.get("streamSettings")
+            if isinstance(stream, dict):
+                ws = stream.get("wsSettings")
+                if isinstance(ws, dict):
+                    headers = ws.get("headers")
+                    if isinstance(headers, dict):
+                        host_val = headers.pop("Host", None) or headers.pop("host", None)
+                        if host_val and not ws.get("host"):
+                            ws["host"] = host_val
+                        if not headers:
+                            ws.pop("headers", None)
+        return normalized
+
     def _vmess_to_json(self, link: str) -> Optional[dict]:
         import base64
         try:
-            b64 = link[8:]
+            b64 = link[8:].split("#", 1)[0].strip()
             # padding
             b64 += "=" * (-len(b64) % 4)
             decoded = base64.urlsafe_b64decode(b64).decode("utf-8")
@@ -1092,10 +1256,13 @@ class VPNManager:
 
             stream_settings: dict = {"network": net}
             if net == "ws":
-                stream_settings["wsSettings"] = {
-                    "path": ws_path,
-                    "headers": {"Host": host}
-                }
+                ws_cfg: dict = {"path": ws_path or "/"}
+                if host:
+                    if uses_flat_outbound_settings():
+                        ws_cfg["host"] = host
+                    else:
+                        ws_cfg["headers"] = {"Host": host}
+                stream_settings["wsSettings"] = ws_cfg
             if tls:
                 stream_settings["security"] = "tls"
                 stream_settings["tlsSettings"] = {
@@ -1138,13 +1305,18 @@ class VPNManager:
 
             stream_settings: dict = {"network": net}
             if net == "ws":
-                ws_headers = {}
+                ws_cfg: dict = {"path": path if path.startswith("/") else f"/{path}"}
                 if host or sni:
-                    ws_headers["Host"] = host or sni
-                stream_settings["wsSettings"] = {
-                    "path": path if path.startswith("/") else f"/{path}",
-                    "headers": ws_headers
-                }
+                    if uses_flat_outbound_settings():
+                        ws_cfg["host"] = host or sni
+                    else:
+                        ws_cfg["headers"] = {"Host": host or sni}
+                stream_settings["wsSettings"] = ws_cfg
+            elif net == "httpupgrade":
+                hu_cfg: dict = {"path": path if path.startswith("/") else f"/{path}"}
+                if host or sni:
+                    hu_cfg["host"] = host or sni
+                stream_settings["httpupgradeSettings"] = hu_cfg
             elif net == "grpc":
                 stream_settings["grpcSettings"] = {
                     "serviceName": params.get("serviceName", [""])[0]
@@ -1215,7 +1387,14 @@ class VPNManager:
                 },
             }
             if net == "ws":
-                stream_settings["wsSettings"] = {"path": path, "headers": {"Host": host or sni or address}}
+                ws_cfg: dict = {"path": path}
+                ws_host = host or sni or address
+                if ws_host:
+                    if uses_flat_outbound_settings():
+                        ws_cfg["host"] = ws_host
+                    else:
+                        ws_cfg["headers"] = {"Host": ws_host}
+                stream_settings["wsSettings"] = ws_cfg
 
             return self._base_outbound_json(
                 protocol="trojan",
@@ -1230,42 +1409,57 @@ class VPNManager:
 
     def _ss_to_json(self, link: str) -> Optional[dict]:
         import base64
-        from urllib.parse import urlparse
+        from urllib.parse import urlparse, unquote
         try:
             if "#" in link:
-                link = link.split("#")[0]
+                link = link.split("#", 1)[0]
+            link = link.strip()
+
+            # Legacy full-base64 format: ss://BASE64(method:password@host:port)
+            body = link[5:]
+            if "@" not in body:
+                b64_part = body.split("?", 1)[0]
+                b64_part += "=" * (-len(b64_part) % 4)
+                try:
+                    decoded_full = base64.urlsafe_b64decode(b64_part).decode("utf-8")
+                    if "@" in decoded_full:
+                        query_part = f"?{body.split('?', 1)[1]}" if "?" in body else ""
+                        link = f"ss://{decoded_full}{query_part}"
+                except Exception:
+                    pass
 
             parsed = urlparse(link)
             address = parsed.hostname or ""
             port = parsed.port or 443
-            userinfo = parsed.username or ""
-            password_from_parsed = parsed.password or ""
+            userinfo = unquote(parsed.username or "")
+            password_from_parsed = unquote(parsed.password or "")
 
             method = ""
             password = ""
 
             if userinfo:
-                try:
-                    b64 = userinfo + "=" * (-len(userinfo) % 4)
-                    decoded = base64.urlsafe_b64decode(b64).decode("utf-8")
-                    if ":" in decoded:
-                        parts = decoded.split(":", 1)
-                        method = parts[0]
-                        password = parts[1]
-                except Exception:
-                    pass
+                if password_from_parsed:
+                    method = userinfo
+                    password = password_from_parsed
+                else:
+                    try:
+                        b64 = userinfo + "=" * (-len(userinfo) % 4)
+                        decoded = base64.urlsafe_b64decode(b64).decode("utf-8")
+                        if ":" in decoded:
+                            parts = decoded.split(":", 1)
+                            method = parts[0]
+                            password = parts[1]
+                    except Exception:
+                        pass
 
-                if not method or not password:
-                    if password_from_parsed:
-                        method = userinfo
-                        password = password_from_parsed
-                    elif ":" in userinfo:
-                        parts = userinfo.split(":", 1)
-                        method = parts[0]
-                        password = parts[1]
-                    else:
-                        method = "chacha20-ietf-poly1305"
-                        password = userinfo
+                    if not method or not password:
+                        if ":" in userinfo:
+                            parts = userinfo.split(":", 1)
+                            method = parts[0]
+                            password = parts[1]
+                        else:
+                            method = "chacha20-ietf-poly1305"
+                            password = userinfo
 
             if not address or not password:
                 return None
@@ -1279,6 +1473,12 @@ class VPNManager:
                 "method": method,
                 "password": password
             }
+
+            outbound_settings: dict = (
+                server_item
+                if uses_flat_outbound_settings()
+                else {"servers": [server_item]}
+            )
 
             return {
                 "log": {"loglevel": "warning"},
@@ -1322,9 +1522,7 @@ class VPNManager:
                     {
                         "protocol": "shadowsocks",
                         "tag": "proxy",
-                        "settings": {
-                            "servers": [server_item]
-                        }
+                        "settings": outbound_settings,
                     },
                     {"protocol": "freedom", "tag": "direct"}
                 ],
@@ -1356,18 +1554,36 @@ class VPNManager:
         users: list,
         stream_settings: dict,
     ) -> dict:
-        """ساخت JSON کامل v2ray با SOCKS5 inbound روی localhost:10808 و localhost:1080"""
-        server_item: dict = {
-            "address": address,
-            "port": port,
-        }
-        if protocol in ("vmess", "vless"):
-            server_item["users"] = users
-        elif protocol == "trojan":
-            if users and isinstance(users, list) and len(users) > 0:
-                server_item["password"] = users[0].get("password", "")
-            else:
-                server_item["password"] = ""
+        """ساخت JSON کامل v2ray/xray با SOCKS5 inbound روی localhost:10808 و localhost:1080"""
+        if uses_flat_outbound_settings():
+            outbound_settings: dict = {
+                "address": address,
+                "port": port,
+            }
+            if protocol in ("vmess", "vless"):
+                if users and isinstance(users, list) and isinstance(users[0], dict):
+                    for k, v in users[0].items():
+                        outbound_settings[k] = v
+            elif protocol == "trojan":
+                if users and isinstance(users, list) and len(users) > 0:
+                    outbound_settings["password"] = users[0].get("password", "")
+                else:
+                    outbound_settings["password"] = ""
+        else:
+            server_item: dict = {
+                "address": address,
+                "port": port,
+            }
+            if protocol in ("vmess", "vless"):
+                server_item["users"] = users
+            elif protocol == "trojan":
+                if users and isinstance(users, list) and len(users) > 0:
+                    server_item["password"] = users[0].get("password", "")
+                else:
+                    server_item["password"] = ""
+            outbound_settings = {
+                "vnext" if protocol in ("vmess", "vless") else "servers": [server_item]
+            }
 
         return {
             "log": {"loglevel": "warning"},
@@ -1411,11 +1627,7 @@ class VPNManager:
                 {
                     "protocol": protocol,
                     "tag": "proxy",
-                    "settings": {
-                        "vnext" if protocol in ("vmess", "vless") else "servers": [
-                            server_item
-                        ]
-                    },
+                    "settings": outbound_settings,
                     "streamSettings": stream_settings,
                 },
                 {"protocol": "freedom", "tag": "direct"},

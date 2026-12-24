@@ -46,8 +46,9 @@ RUN ARCH=$(dpkg --print-architecture) \
         armhf) XRAY_ARCH="arm32-v7a" ;; \
         *)     XRAY_ARCH="64" ;; \
     esac \
-    && (curl -fsSL "https://github.com/XTLS/Xray-core/releases/latest/download/Xray-linux-${XRAY_ARCH}.zip" -o /tmp/xray.zip \
-        || curl -fsSL "https://github.com/XTLS/Xray-core/releases/download/v26.3.27/Xray-linux-${XRAY_ARCH}.zip" -o /tmp/xray.zip) \
+    && (curl -fsSL "https://github.com/XTLS/Xray-core/releases/download/v26.6.27/Xray-linux-${XRAY_ARCH}.zip" -o /tmp/xray.zip \
+        || curl -fsSL "https://github.com/XTLS/Xray-core/releases/download/v26.3.27/Xray-linux-${XRAY_ARCH}.zip" -o /tmp/xray.zip \
+        || curl -fsSL "https://github.com/XTLS/Xray-core/releases/latest/download/Xray-linux-${XRAY_ARCH}.zip" -o /tmp/xray.zip) \
     && unzip -q /tmp/xray.zip -d /tmp/xray \
     && mv /tmp/xray/xray /usr/local/bin/xray \
     && chmod +x /usr/local/bin/xray \
@@ -86,7 +87,7 @@ RUN git clone --depth 1 https://github.com/Brainicism/bgutil-ytdlp-pot-provider.
     && (npm ci --no-audit --no-fund || npm install --no-audit --no-fund) \
     && npx tsc \
     && test -f /opt/bgutil/server/build/main.js \
-    && (pip3 install --no-cache-dir --break-system-packages --prefer-binary bgutil-ytdlp-pot-provider yt-dlp || true) \
+    && pip3 install --no-cache-dir --break-system-packages --prefer-binary yt-dlp bgutil-ytdlp-pot-provider \
     && mkdir -p /root/.yt-dlp/plugins /root/yt-dlp-plugins /root/.config/yt-dlp /etc \
     && echo '--extractor-args "youtubepot:provider=http://127.0.0.1:4416"' > /etc/yt-dlp.conf \
     && cp /etc/yt-dlp.conf /root/.config/yt-dlp/config
