@@ -9353,7 +9353,7 @@ async function startServer() {
         }
       }
     }));
-    app.get('*all', (req: Request, res: Response) => {
+    app.get('*', (req: Request, res: Response) => {
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.sendFile(path.join(distPath, 'index.html'));
     });
