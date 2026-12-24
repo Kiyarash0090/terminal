@@ -5,6 +5,7 @@ import { Language } from '../types';
 import { DeleteConfirmModal } from './DeleteConfirmModal';
 import { UndoToast } from './UndoToast';
 import { useAppActiveState } from '../hooks/useAppActiveState';
+import { subscribeLiveChannel } from '../utils/liveEvents';
 
 const PING_CACHE_KEY = 'vpn_ping_test_results';
 
@@ -400,6 +401,8 @@ export const VpnManager: React.FC<VpnManagerProps> = ({ token, lang, isActive = 
   const [showLogsModal, setShowLogsModal] = useState(false);
   const [autoScrollLogs, setAutoScrollLogs] = useState(true);
   const logsContainerRef = useRef<HTMLDivElement>(null);
+  const logsAbortRef = useRef<AbortController | null>(null);
+  const logsInFlightRef = useRef(false);
 
   const fetchStatus = async () => {
     if (!token) return;
@@ -474,10 +477,18 @@ export const VpnManager: React.FC<VpnManagerProps> = ({ token, lang, isActive = 
 
   const fetchVpnLogs = async (silent = false) => {
     if (!token) return;
+    if (silent && logsInFlightRef.current) return;
+    if (!silent && logsAbortRef.current) {
+      logsAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    logsAbortRef.current = controller;
+    logsInFlightRef.current = true;
     try {
       if (!silent) setLogsLoading(true);
       const res = await fetch('/api/vpn/logs?lines=300', {
-        headers: { Authorization: `Bearer ${token}` }
+        headers: { Authorization: `Bearer ${token}` },
+        signal: controller.signal
       });
       if (res.ok && res.headers.get('content-type')?.includes('application/json')) {
         const data = await res.json();
@@ -486,6 +497,9 @@ export const VpnManager: React.FC<VpnManagerProps> = ({ token, lang, isActive = 
     } catch {
       // silent
     } finally {
+      if (logsAbortRef.current === controller) {
+        logsInFlightRef.current = false;
+      }
       if (!silent) setLogsLoading(false);
     }
   };
@@ -538,18 +552,16 @@ export const VpnManager: React.FC<VpnManagerProps> = ({ token, lang, isActive = 
 
   useEffect(() => {
     if (!token || !isActive || isSleeping) return;
-    fetchStatus();
     fetchConfigs();
     fetchIpInfo();
     if (showLogsModal && status.running) {
       fetchVpnLogs();
     }
-    const interval = setInterval(() => {
-      if (document.visibilityState === 'visible' && !isSleeping) {
-        fetchStatus();
+    return subscribeLiveChannel('vpnStatus', token, !isActive || isSleeping, (data) => {
+      if (data && typeof data.running === 'boolean') {
+        setStatus(data);
       }
-    }, 15000);
-    return () => clearInterval(interval);
+    });
   }, [token, isActive, isSleeping]);
 
   // Polling for Xray / V2Ray Logs: ONLY when VPN is running, logs modal is open, and tab is active and not sleeping
@@ -560,7 +572,10 @@ export const VpnManager: React.FC<VpnManagerProps> = ({ token, lang, isActive = 
         fetchVpnLogs(true);
       }
     }, 5000);
-    return () => clearInterval(interval);
+    return () => {
+      clearInterval(interval);
+      logsAbortRef.current?.abort();
+    };
   }, [isActive, autoRefreshLogs, token, status.running, showLogsModal, isSleeping]);
 
   // Auto scroll to bottom

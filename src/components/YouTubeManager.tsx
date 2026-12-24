@@ -38,6 +38,8 @@ import {
   Globe
 } from 'lucide-react';
 import { Language } from '../types';
+import { useAppActiveState } from '../hooks/useAppActiveState';
+import { subscribeLiveChannel } from '../utils/liveEvents';
 
 interface YouTubeManagerProps {
   lang: Language;
@@ -197,6 +199,10 @@ export const YouTubeManager: React.FC<YouTubeManagerProps> = ({ lang, token: pro
     };
   } | null>(null);
 
+  const { isSleeping } = useAppActiveState();
+  const pollAbortRef = useRef<AbortController | null>(null);
+  const pollInFlightRef = useRef(false);
+
   // Fetch VPN status
   const fetchVpnStatus = async () => {
     try {
@@ -251,17 +257,21 @@ export const YouTubeManager: React.FC<YouTubeManagerProps> = ({ lang, token: pro
   };
 
   useEffect(() => {
-    if (!isActive) return;
-    fetchVpnStatus();
-    fetchPotStatus();
-    fetchDownloads();
-    const interval = setInterval(() => {
-      fetchVpnStatus();
-      fetchPotStatus();
-      fetchDownloads();
-    }, 8000);
-    return () => clearInterval(interval);
-  }, [isActive, propToken]);
+    const token = getEffectiveToken();
+    if (!token) return;
+    return subscribeLiveChannel('youtubeState', token, !isActive || isSleeping, (data) => {
+      if (data.vpnStatus) setVpnStatus(data.vpnStatus);
+      if (data.potStatus) setPotStatus(data.potStatus);
+      if (Array.isArray(data.jobs)) setDownloads(data.jobs);
+    });
+  }, [isActive, isSleeping, propToken]);
+
+  useEffect(() => {
+    return () => {
+      if (pollTimerRef.current) clearInterval(pollTimerRef.current);
+      pollAbortRef.current?.abort();
+    };
+  }, []);
 
   // Handle Clipboard Paste
   const handlePasteClipboard = async () => {
@@ -426,20 +436,26 @@ export const YouTubeManager: React.FC<YouTubeManagerProps> = ({ lang, token: pro
     }
   };
 
-  // Poll Download Job
+  // Poll Download Job with overlap guard and AbortController
   const startPollingJob = (jobId: string) => {
     if (pollTimerRef.current) {
       clearInterval(pollTimerRef.current);
     }
+    pollAbortRef.current?.abort();
 
     pollTimerRef.current = setInterval(async () => {
+      if (pollInFlightRef.current) return;
+      pollInFlightRef.current = true;
+      const controller = new AbortController();
+      pollAbortRef.current = controller;
       try {
         const token = getEffectiveToken();
         const res = await fetch(`/api/youtube/download/status/${jobId}`, {
           headers: {
             'Authorization': `Bearer ${token}`,
             'x-auth-token': token
-          }
+          },
+          signal: controller.signal
         });
 
         if (res.ok) {
@@ -463,7 +479,9 @@ export const YouTubeManager: React.FC<YouTubeManagerProps> = ({ lang, token: pro
             }
           }
         }
-      } catch {}
+      } catch {} finally {
+        pollInFlightRef.current = false;
+      }
     }, 1000);
   };
 

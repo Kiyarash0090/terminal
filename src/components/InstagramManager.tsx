@@ -50,6 +50,7 @@ import {
   Server
 } from 'lucide-react';
 import { Language } from '../types';
+import { useAppActiveState } from '../hooks/useAppActiveState';
 
 interface InstagramManagerProps {
   lang: Language;
@@ -586,7 +587,18 @@ export const InstagramManager: React.FC<InstagramManagerProps> = ({ lang, token:
     }
   };
 
+  const { isSleeping } = useAppActiveState();
+  const accountsAbortRef = useRef<AbortController | null>(null);
+  const accountsInFlightRef = useRef(false);
+
   const fetchAccounts = async (silent = false) => {
+    if (silent && accountsInFlightRef.current) return;
+    if (!silent && accountsAbortRef.current) {
+      accountsAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    accountsAbortRef.current = controller;
+    accountsInFlightRef.current = true;
     if (!silent) setIsLoadingAccounts(true);
     try {
       const token = getEffectiveToken();
@@ -594,7 +606,8 @@ export const InstagramManager: React.FC<InstagramManagerProps> = ({ lang, token:
         headers: {
           Authorization: `Bearer ${token}`,
           'x-auth-token': token
-        }
+        },
+        signal: controller.signal
       });
       if (res.ok) {
         const data = await res.json();
@@ -617,16 +630,22 @@ export const InstagramManager: React.FC<InstagramManagerProps> = ({ lang, token:
     } catch {
       // ignore
     } finally {
+      if (accountsAbortRef.current === controller) {
+        accountsInFlightRef.current = false;
+      }
       if (!silent) setIsLoadingAccounts(false);
     }
   };
 
   useEffect(() => {
-    if (!isActive) return;
+    if (!isActive || isSleeping) return;
     fetchAccounts();
     const interval = setInterval(() => fetchAccounts(true), 15000);
-    return () => clearInterval(interval);
-  }, [isActive, propToken]);
+    return () => {
+      clearInterval(interval);
+      accountsAbortRef.current?.abort();
+    };
+  }, [isActive, isSleeping, propToken]);
 
   const copyToClipboard = (text: string, key: string) => {
     navigator.clipboard.writeText(text);

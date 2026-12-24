@@ -79,9 +79,32 @@ export const TerminalView: React.FC<TerminalViewProps> = ({ token, lang }) => {
   const [editingTabId, setEditingTabId] = useState<string | null>(null);
   const [editingTabTitle, setEditingTabTitle] = useState('');
 
-  // Per-tab abort controllers for parallel execution
+  // Per-tab abort controllers & batched output buffers for parallel execution
   const abortControllersRef = useRef<{ [tabId: string]: AbortController }>({});
   const draftCommandRefs = useRef<{ [tabId: string]: string }>({});
+  const pendingOutputRef = useRef<Record<string, { tabId: string; itemId: string; chunks: string[]; timer: ReturnType<typeof setTimeout> | null }>>({});
+
+  const MAX_DOM_OUTPUT_CHARS = 180_000;
+  const TRUNCATION_BANNER = '[... older terminal output truncated for UI performance ...]\n';
+
+  const appendBoundedOutput = (current: string, addition: string): string => {
+    const combined = current + addition;
+    if (combined.length <= MAX_DOM_OUTPUT_CHARS) return combined;
+    const tail = combined.slice(-(MAX_DOM_OUTPUT_CHARS - TRUNCATION_BANNER.length));
+    const firstNewline = tail.indexOf('\n');
+    const cleanTail = firstNewline > 0 && firstNewline < 512 ? tail.slice(firstNewline + 1) : tail;
+    return TRUNCATION_BANNER + cleanTail;
+  };
+
+  useEffect(() => {
+    return () => {
+      Object.keys(pendingOutputRef.current).forEach((key) => {
+        const entry = pendingOutputRef.current[key];
+        if (entry?.timer) clearTimeout(entry.timer);
+      });
+      pendingOutputRef.current = {};
+    };
+  }, []);
 
   const [copied, setCopied] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -442,6 +465,44 @@ export const TerminalView: React.FC<TerminalViewProps> = ({ token, lang }) => {
       ]
     }));
 
+    const bufferKey = `${targetTabId}:${itemId}`;
+    const flushPendingOutput = () => {
+      const pending = pendingOutputRef.current[bufferKey];
+      if (!pending) return;
+      if (pending.timer) {
+        clearTimeout(pending.timer);
+        pending.timer = null;
+      }
+      if (pending.chunks.length === 0) return;
+      const batchedText = pending.chunks.join('');
+      pending.chunks = [];
+      setTabs(prev => prev.map(tItem => {
+        if (tItem.id !== targetTabId) return tItem;
+        return {
+          ...tItem,
+          history: tItem.history.map(item =>
+            item.id === itemId
+              ? { ...item, output: appendBoundedOutput(item.output, batchedText) }
+              : item
+          )
+        };
+      }));
+    };
+
+    const queueOutputChunk = (text: string) => {
+      let entry = pendingOutputRef.current[bufferKey];
+      if (!entry) {
+        entry = { tabId: targetTabId, itemId, chunks: [], timer: null };
+        pendingOutputRef.current[bufferKey] = entry;
+      }
+      entry.chunks.push(text);
+      if (!entry.timer) {
+        entry.timer = setTimeout(() => {
+          flushPendingOutput();
+        }, 65);
+      }
+    };
+
     const controller = new AbortController();
     abortControllersRef.current[targetTabId] = controller;
 
@@ -484,15 +545,9 @@ export const TerminalView: React.FC<TerminalViewProps> = ({ token, lang }) => {
                   currentProcessId: data.processId || prev.currentProcessId
                 }));
               } else if (data.type === 'output') {
-                updateTab(targetTabId, prev => ({
-                  ...prev,
-                  history: prev.history.map(item =>
-                    item.id === itemId
-                      ? { ...item, output: item.output + data.text }
-                      : item
-                  )
-                }));
+                queueOutputChunk(data.text);
               } else if (data.type === 'exit') {
+                flushPendingOutput();
                 updateTab(targetTabId, prev => ({
                   ...prev,
                   cwd: data.cwd || prev.cwd,
@@ -509,7 +564,9 @@ export const TerminalView: React.FC<TerminalViewProps> = ({ token, lang }) => {
           }
         }
       }
+      flushPendingOutput();
     } catch (e: any) {
+      flushPendingOutput();
       if (e.name === 'AbortError') {
         // User detached manually
       } else {
@@ -519,7 +576,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({ token, lang }) => {
             item.id === itemId
               ? {
                   ...item,
-                  output: item.output + `\n[Error: ${e.message}]`,
+                  output: appendBoundedOutput(item.output, `\n[Error: ${e.message}]`),
                   isRunning: false
                 }
               : item
@@ -527,6 +584,8 @@ export const TerminalView: React.FC<TerminalViewProps> = ({ token, lang }) => {
         }));
       }
     } finally {
+      flushPendingOutput();
+      delete pendingOutputRef.current[bufferKey];
       updateTab(targetTabId, prev => ({
         ...prev,
         isExecuting: false,

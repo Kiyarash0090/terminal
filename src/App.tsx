@@ -1,4 +1,4 @@
-import React, { useState, useEffect, lazy, Suspense } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import { AuthState, Language, ThemeMode, User } from './types';
 import { Navbar } from './components/Navbar';
@@ -6,43 +6,7 @@ import { Sidebar, ActiveTab } from './components/Sidebar';
 import { FooterResourceMonitor } from './components/FooterResourceMonitor';
 import { IOSWallpaperBackdrop } from './components/IOSGlass';
 import { useAppActiveState } from './hooks/useAppActiveState';
-
-// Resilient lazy load with auto-retry on dynamic chunk update
-function lazyWithRetry<T extends React.ComponentType<any>>(
-  factory: () => Promise<{ default: T } | { [key: string]: any }>,
-  namedExport?: string
-) {
-  return lazy(async () => {
-    try {
-      const module = await factory();
-      if (namedExport && (module as any)[namedExport]) {
-        return { default: (module as any)[namedExport] };
-      }
-      if ('default' in module && module.default) {
-        return { default: module.default as T };
-      }
-      const firstExport = Object.values(module)[0] as T;
-      return { default: firstExport };
-    } catch (err) {
-      console.warn('Dynamic import failed, retrying once...', err);
-      await new Promise((resolve) => setTimeout(resolve, 800));
-      try {
-        const module = await factory();
-        if (namedExport && (module as any)[namedExport]) {
-          return { default: (module as any)[namedExport] };
-        }
-        if ('default' in module && module.default) {
-          return { default: module.default as T };
-        }
-        const firstExport = Object.values(module)[0] as T;
-        return { default: firstExport };
-      } catch (retryErr) {
-        console.error('Dynamic import failed after retry:', retryErr);
-        throw retryErr;
-      }
-    }
-  });
-}
+import { lazyWithRetry } from './utils/lazyWithRetry';
 
 const TerminalView = lazyWithRetry(() => import('./components/TerminalView'), 'TerminalView');
 const FileManager = lazyWithRetry(() => import('./components/FileManager'), 'FileManager');
@@ -65,9 +29,24 @@ export default function App() {
     return (saved === 'light' || saved === 'dark') ? saved : 'dark';
   });
   const [activeTab, setActiveTab] = useState<ActiveTab>('terminal');
+  const [visitedTabs, setVisitedTabs] = useState<Set<string>>(() => new Set(['terminal']));
   const [isSecurityOpen, setIsSecurityOpen] = useState(false);
+  const [hasOpenedSecurity, setHasOpenedSecurity] = useState(false);
   const [isDocOpen, setIsDocOpen] = useState(false);
+  const [hasOpenedDoc, setHasOpenedDoc] = useState(false);
   const [isTelegramBotOpen, setIsTelegramBotOpen] = useState(false);
+  const [hasOpenedTelegramBot, setHasOpenedTelegramBot] = useState(false);
+
+  const handleTabChange = (tab: ActiveTab) => {
+    setActiveTab(tab);
+    const key = (tab === 'downloader' || tab === 'youtube' || tab === 'instagram') ? 'downloader' : tab;
+    setVisitedTabs((prev) => {
+      if (prev.has(key)) return prev;
+      const next = new Set(prev);
+      next.add(key);
+      return next;
+    });
+  };
 
   const [auth, setAuth] = useState<AuthState>(() => {
     const savedToken = localStorage.getItem('serverdash_token');
@@ -87,6 +66,7 @@ export default function App() {
       // F1 key or Shift + ?
       if (e.key === 'F1') {
         e.preventDefault();
+        setHasOpenedDoc(true);
         setIsDocOpen((prev) => !prev);
       } else if (e.shiftKey && (e.key === '?' || e.key === '/')) {
         const target = e.target as HTMLElement;
@@ -98,6 +78,7 @@ export default function App() {
         // Open doc modal if user is not currently typing in a text field
         if (!isInput) {
           e.preventDefault();
+          setHasOpenedDoc(true);
           setIsDocOpen(true);
         }
       }
@@ -210,9 +191,18 @@ export default function App() {
             theme={theme}
             onToggleLang={toggleLang}
             onToggleTheme={toggleTheme}
-            onOpenSecurity={() => setIsSecurityOpen(true)}
-            onOpenDocumentation={() => setIsDocOpen(true)}
-            onOpenTelegramBot={() => setIsTelegramBotOpen(true)}
+            onOpenSecurity={() => {
+              setHasOpenedSecurity(true);
+              setIsSecurityOpen(true);
+            }}
+            onOpenDocumentation={() => {
+              setHasOpenedDoc(true);
+              setIsDocOpen(true);
+            }}
+            onOpenTelegramBot={() => {
+              setHasOpenedTelegramBot(true);
+              setIsTelegramBotOpen(true);
+            }}
             onLogout={handleLogout}
           />
 
@@ -250,80 +240,111 @@ export default function App() {
           {/* Main Layout Area */}
           <div className="flex-1 flex flex-col md:flex-row min-h-[calc(100vh-5.5rem)] sm:min-h-[calc(100vh-6rem)] md:min-h-[calc(100vh-6.5rem)]">
             {/* Sidebar */}
-            <Sidebar activeTab={activeTab} onTabChange={setActiveTab} lang={lang} />
+            <Sidebar activeTab={activeTab} onTabChange={handleTabChange} lang={lang} />
 
-            {/* Content Pane */}
+            {/* Content Pane (Visited tabs mount lazily on first open and stay mounted) */}
             <main className="flex-1 p-3 sm:p-4 md:p-6 overflow-y-auto">
-              <motion.div
-                initial={false}
-                animate={isDownloaderActive ? { opacity: 1, y: 0 } : { opacity: 0, y: 8 }}
-                transition={paneTransition}
-                className={isDownloaderActive ? '' : 'hidden'}
-              >
-                <DownloaderManager token={auth.token} lang={lang} isActive={isDownloaderActive} />
-              </motion.div>
-              <motion.div
-                initial={false}
-                animate={activeTab === 'terminal' ? { opacity: 1, y: 0 } : { opacity: 0, y: 8 }}
-                transition={paneTransition}
-                className={activeTab === 'terminal' ? '' : 'hidden'}
-              >
-                <TerminalView token={auth.token} lang={lang} />
-              </motion.div>
-              <motion.div
-                initial={false}
-                animate={activeTab === 'fileManager' ? { opacity: 1, y: 0 } : { opacity: 0, y: 8 }}
-                transition={paneTransition}
-                className={activeTab === 'fileManager' ? '' : 'hidden'}
-              >
-                <FileManager token={auth.token} lang={lang} />
-              </motion.div>
-              <motion.div
-                initial={false}
-                animate={activeTab === 'processManager' ? { opacity: 1, y: 0 } : { opacity: 0, y: 8 }}
-                transition={paneTransition}
-                className={activeTab === 'processManager' ? '' : 'hidden'}
-              >
-                <ProcessManager token={auth.token} lang={lang} isActive={activeTab === 'processManager'} />
-              </motion.div>
-
-              <motion.div
-                initial={false}
-                animate={activeTab === 'vpnManager' ? { opacity: 1, y: 0 } : { opacity: 0, y: 8 }}
-                transition={paneTransition}
-                className={activeTab === 'vpnManager' ? '' : 'hidden'}
-              >
-                <VpnManager token={auth.token} lang={lang} isActive={activeTab === 'vpnManager'} />
-              </motion.div>
+              {visitedTabs.has('downloader') && (
+                <motion.div
+                  initial={false}
+                  animate={isDownloaderActive ? { opacity: 1, y: 0 } : { opacity: 0, y: 8 }}
+                  transition={paneTransition}
+                  className={isDownloaderActive ? '' : 'hidden'}
+                >
+                  <Suspense fallback={<div className="flex items-center justify-center py-20"><div className="animate-spin rounded-full h-7 w-7 border-b-2 border-sky-500"></div></div>}>
+                    <DownloaderManager token={auth.token} lang={lang} isActive={isDownloaderActive} />
+                  </Suspense>
+                </motion.div>
+              )}
+              {visitedTabs.has('terminal') && (
+                <motion.div
+                  initial={false}
+                  animate={activeTab === 'terminal' ? { opacity: 1, y: 0 } : { opacity: 0, y: 8 }}
+                  transition={paneTransition}
+                  className={activeTab === 'terminal' ? '' : 'hidden'}
+                >
+                  <Suspense fallback={<div className="flex items-center justify-center py-20"><div className="animate-spin rounded-full h-7 w-7 border-b-2 border-sky-500"></div></div>}>
+                    <TerminalView token={auth.token} lang={lang} />
+                  </Suspense>
+                </motion.div>
+              )}
+              {visitedTabs.has('fileManager') && (
+                <motion.div
+                  initial={false}
+                  animate={activeTab === 'fileManager' ? { opacity: 1, y: 0 } : { opacity: 0, y: 8 }}
+                  transition={paneTransition}
+                  className={activeTab === 'fileManager' ? '' : 'hidden'}
+                >
+                  <Suspense fallback={<div className="flex items-center justify-center py-20"><div className="animate-spin rounded-full h-7 w-7 border-b-2 border-sky-500"></div></div>}>
+                    <FileManager token={auth.token} lang={lang} />
+                  </Suspense>
+                </motion.div>
+              )}
+              {visitedTabs.has('processManager') && (
+                <motion.div
+                  initial={false}
+                  animate={activeTab === 'processManager' ? { opacity: 1, y: 0 } : { opacity: 0, y: 8 }}
+                  transition={paneTransition}
+                  className={activeTab === 'processManager' ? '' : 'hidden'}
+                >
+                  <Suspense fallback={<div className="flex items-center justify-center py-20"><div className="animate-spin rounded-full h-7 w-7 border-b-2 border-sky-500"></div></div>}>
+                    <ProcessManager token={auth.token} lang={lang} isActive={activeTab === 'processManager'} />
+                  </Suspense>
+                </motion.div>
+              )}
+              {visitedTabs.has('vpnManager') && (
+                <motion.div
+                  initial={false}
+                  animate={activeTab === 'vpnManager' ? { opacity: 1, y: 0 } : { opacity: 0, y: 8 }}
+                  transition={paneTransition}
+                  className={activeTab === 'vpnManager' ? '' : 'hidden'}
+                >
+                  <Suspense fallback={<div className="flex items-center justify-center py-20"><div className="animate-spin rounded-full h-7 w-7 border-b-2 border-sky-500"></div></div>}>
+                    <VpnManager token={auth.token} lang={lang} isActive={activeTab === 'vpnManager'} />
+                  </Suspense>
+                </motion.div>
+              )}
             </main>
           </div>
 
         {/* Minimal Footer Resource Monitor (پایش منابع سرور) */}
         <FooterResourceMonitor token={auth.token} lang={lang} />
 
-        {/* Telegram Bot Modal Dialog */}
-        <TelegramBotModal
-          isOpen={isTelegramBotOpen}
-          onClose={() => setIsTelegramBotOpen(false)}
-          token={auth.token}
-          lang={lang}
-        />
+        {/* Telegram Bot Modal Dialog (mounts lazily on first open) */}
+        {(hasOpenedTelegramBot || isTelegramBotOpen) && (
+          <Suspense fallback={null}>
+            <TelegramBotModal
+              isOpen={isTelegramBotOpen}
+              onClose={() => setIsTelegramBotOpen(false)}
+              token={auth.token}
+              lang={lang}
+            />
+          </Suspense>
+        )}
 
-        {/* Quick Documentation Modal Dialog */}
-        <DocumentationModal
-          isOpen={isDocOpen}
-          onClose={() => setIsDocOpen(false)}
-          lang={lang}
-        />
+        {/* Quick Documentation Modal Dialog (mounts lazily on first open) */}
+        {(hasOpenedDoc || isDocOpen) && (
+          <Suspense fallback={null}>
+            <DocumentationModal
+              isOpen={isDocOpen}
+              onClose={() => setIsDocOpen(false)}
+              lang={lang}
+            />
+          </Suspense>
+        )}
 
-        {/* Security Credentials Modal */}
-        <SecurityModal
-          isOpen={isSecurityOpen}
-          onClose={() => setIsSecurityOpen(false)}
-          token={auth.token}
-          lang={lang}
-          onCredentialsUpdated={handleCredentialsUpdated}
-        />
+        {/* Security Credentials Modal (mounts lazily on first open) */}
+        {(hasOpenedSecurity || isSecurityOpen) && (
+          <Suspense fallback={null}>
+            <SecurityModal
+              isOpen={isSecurityOpen}
+              onClose={() => setIsSecurityOpen(false)}
+              token={auth.token}
+              lang={lang}
+              onCredentialsUpdated={handleCredentialsUpdated}
+            />
+          </Suspense>
+        )}
         </Suspense>
       </div>
     </MotionConfig>

@@ -1,0 +1,15 @@
+node_modules
+.git
+.gitignore
+dist
+downloads
+temp
+*.log
+.serverdash_*
+instagram_accounts
+.trash_map.json
+.terminal_cwd
+.env
+.env.*
+data/*.db
+telegram_bot/bin/yt-dlp

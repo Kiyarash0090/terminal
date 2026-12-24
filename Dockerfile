@@ -61,41 +61,21 @@ ENV PATH="${DENO_INSTALL}/bin:${PATH}"
 RUN curl -fsSL https://deno.land/install.sh | sh \
     && ln -sf /root/.deno/bin/deno /usr/local/bin/deno
 
-# Copy Node dependency definitions and install
-COPY package*.json ./
-RUN npm install
+# Copy dependency manifests first for optimal Docker layer caching
+COPY package*.json requirements.txt ./
+RUN (npm ci --ignore-scripts --no-audit --no-fund || npm install --ignore-scripts --no-audit --no-fund) \
+    && pip3 install --no-cache-dir --break-system-packages --prefer-binary -r requirements.txt
 
-# Copy source files
-COPY . .
-
-# Install Python requirements (root requirements.txt & telegram bot requirements)
-RUN pip3 install --no-cache-dir --break-system-packages --prefer-binary -r requirements.txt || true
-RUN if [ -f "telegram_bot/requirements.txt" ]; then pip3 install --no-cache-dir --break-system-packages --prefer-binary -r "telegram_bot/requirements.txt" || true; fi
-
-# Copy proxychains configuration
-RUN if [ -f "telegram_bot/proxychains.conf" ]; then \
-      cp "telegram_bot/proxychains.conf" /etc/proxychains4.conf && \
-      cp "telegram_bot/proxychains.conf" /etc/proxychains.conf; \
-    elif [ -f "proxychains.conf" ]; then \
-      cp proxychains.conf /etc/proxychains4.conf && \
-      cp proxychains.conf /etc/proxychains.conf; \
-    fi
-
-# Clone and install bgutil-ytdlp-pot-provider plugin and server to /opt/bgutil
+# Clone and install bgutil-ytdlp-pot-provider server to /opt/bgutil (plugin already installed via requirements.txt)
 RUN git clone --depth 1 https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git /opt/bgutil \
     && cd /opt/bgutil/server \
     && (npm ci --no-audit --no-fund || npm install --no-audit --no-fund) \
     && npx tsc \
     && test -f /opt/bgutil/server/build/main.js \
-    && pip3 install --no-cache-dir --break-system-packages --prefer-binary yt-dlp bgutil-ytdlp-pot-provider \
+    && npm cache clean --force \
     && mkdir -p /root/.yt-dlp/plugins /root/yt-dlp-plugins /root/.config/yt-dlp /etc \
     && echo '--extractor-args "youtubepot:provider=http://127.0.0.1:4416"' > /etc/yt-dlp.conf \
     && cp /etc/yt-dlp.conf /root/.config/yt-dlp/config
-
-# Install node_engines dependencies if present (for youtubei.js / distube etc.)
-RUN if [ -f node_engines/package.json ]; then \
-        cd node_engines && npm install --omit=dev --no-audit --no-fund; \
-    fi
 
 # باینری و کتابخانه‌های musl سرور Bot API محلی از stage قبل
 COPY --from=tgbotapi /usr/local/bin/telegram-bot-api /usr/local/bin/telegram-bot-api
@@ -106,6 +86,23 @@ RUN ln -sf /opt/tgbotapi/rootfs/lib/ld-musl-x86_64.so.1 /lib/ld-musl-x86_64.so.1
     && ln -sf /etc/ssl/certs/ca-certificates.crt /etc/ssl/cert.pem \
     && telegram-bot-api --version
 
+# Copy application source files after dependency layers
+COPY . .
+
+# Copy proxychains configuration
+RUN if [ -f "telegram_bot/proxychains.conf" ]; then \
+      cp "telegram_bot/proxychains.conf" /etc/proxychains4.conf && \
+      cp "telegram_bot/proxychains.conf" /etc/proxychains.conf; \
+    elif [ -f "proxychains.conf" ]; then \
+      cp proxychains.conf /etc/proxychains4.conf && \
+      cp proxychains.conf /etc/proxychains.conf; \
+    fi
+
+# Install node_engines dependencies if present (for youtubei.js / distube etc.)
+RUN if [ -f node_engines/package.json ]; then \
+        cd node_engines && npm install --omit=dev --no-audit --no-fund && npm cache clean --force; \
+    fi
+
 # ساخت دایرکتوری‌های مورد نیاز
 RUN mkdir -p downloads temp /opt/tgbotapi/data /opt/tgbotapi/temp /opt/bgutil/server
 
@@ -113,7 +110,8 @@ RUN mkdir -p downloads temp /opt/tgbotapi/data /opt/tgbotapi/temp /opt/bgutil/se
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh && bash -n /usr/local/bin/docker-entrypoint.sh
 
-RUN npm run build
+# Build frontend + server bundle, then prune Node devDependencies from final image
+RUN npm run build && npm prune --omit=dev && npm cache clean --force
 
 EXPOSE 3000 8081 4416
 

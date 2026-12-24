@@ -1,13 +1,15 @@
-import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, Suspense } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Cpu, Play, StopCircle, RefreshCw, Terminal, Eye, Search, Radio, Copy, Check, X, ShieldAlert, GitCommit, UploadCloud, ArrowDown, Trash2, Boxes, Shield, RotateCcw } from 'lucide-react';
 import { BackgroundTask, SystemProcess, Language } from '../types';
 import { translations } from '../locales/translations';
-import { GithubUploadDeployModal } from './GithubUploadDeployModal';
-import { ProjectUpdateModal } from './ProjectUpdateModal';
-import { PythonPackagesModal } from './PythonPackagesModal';
-import { DeleteConfirmModal } from './DeleteConfirmModal';
 import { useAppActiveState } from '../hooks/useAppActiveState';
+import { lazyWithRetry } from '../utils/lazyWithRetry';
+
+const GithubUploadDeployModal = lazyWithRetry(() => import('./GithubUploadDeployModal'), 'GithubUploadDeployModal');
+const ProjectUpdateModal = lazyWithRetry(() => import('./ProjectUpdateModal'), 'ProjectUpdateModal');
+const PythonPackagesModal = lazyWithRetry(() => import('./PythonPackagesModal'), 'PythonPackagesModal');
+const DeleteConfirmModal = lazyWithRetry(() => import('./DeleteConfirmModal'), 'DeleteConfirmModal');
 
 interface ProcessManagerProps {
   token: string | null;
@@ -35,6 +37,12 @@ export const ProcessManager: React.FC<ProcessManagerProps> = ({ token, lang, isA
     taskName?: string;
   }>({ isOpen: false, type: null });
   const [isDeleting, setIsDeleting] = useState(false);
+  const [visitedModals, setVisitedModals] = useState({
+    deploy: false,
+    update: false,
+    python: false,
+    delete: false
+  });
 
   useEffect(() => {
     if (token) {
@@ -63,6 +71,13 @@ export const ProcessManager: React.FC<ProcessManagerProps> = ({ token, lang, isA
   const modalLogContainerRef = useRef<HTMLDivElement>(null);
   const scrollPosRef = useRef<number>(0);
   const isProgrammaticScrollRef = useRef<boolean>(false);
+  const tasksRef = useRef<BackgroundTask[]>(tasks);
+  tasksRef.current = tasks;
+  const logOffsetRef = useRef<number>(0);
+  const processesInFlightRef = useRef<boolean>(false);
+  const logsInFlightRef = useRef<boolean>(false);
+  const processesEtagRef = useRef<string | null>(null);
+  const MAX_DISPLAY_LOGS = 1500;
 
   const handleLogScroll = (e: React.UIEvent<HTMLDivElement>) => {
     if (isProgrammaticScrollRef.current) return;
@@ -74,78 +89,112 @@ export const ProcessManager: React.FC<ProcessManagerProps> = ({ token, lang, isA
     }
   };
 
-  const fetchProcesses = async () => {
+  const fetchProcesses = async (signal?: AbortSignal) => {
     if (!token) {
       setLoading(false);
       return;
     }
+    if (processesInFlightRef.current) return;
+    processesInFlightRef.current = true;
     try {
-      const res = await fetch('/api/processes/list', {
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'x-auth-token': token
-        }
-      });
+      const headers: Record<string, string> = {
+        'Authorization': `Bearer ${token}`,
+        'x-auth-token': token
+      };
+      if (processesEtagRef.current) {
+        headers['If-None-Match'] = processesEtagRef.current;
+      }
+      const res = await fetch('/api/processes/list', { headers, signal });
+      if (res.status === 304) return;
       if (res.ok && res.headers.get('content-type')?.includes('application/json')) {
+        const etag = res.headers.get('etag');
+        if (etag) processesEtagRef.current = etag;
         const data = await res.json();
         setTasks(data.backgroundTasks || []);
         setSysProcesses(data.systemProcesses || []);
       }
-    } catch (e) {
-      // silent network retry
+    } catch (e: any) {
+      if (e?.name === 'AbortError') return;
     } finally {
+      processesInFlightRef.current = false;
       setLoading(false);
     }
   };
 
   useEffect(() => {
     if (!token || !isActive || isSleeping) return;
-    fetchProcesses();
+    const controller = new AbortController();
+    fetchProcesses(controller.signal);
     const interval = setInterval(() => {
-      fetchProcesses();
+      if (!controller.signal.aborted) {
+        fetchProcesses(controller.signal);
+      }
     }, 6000);
-    return () => clearInterval(interval);
+    return () => {
+      controller.abort();
+      clearInterval(interval);
+    };
   }, [token, isActive, isSleeping]);
 
-  // Live log polling when log modal is open for a running task
+  // Live delta log polling when log modal is open
   useEffect(() => {
-    if (!activeTaskLogs || isSleeping) return;
+    if (!activeTaskLogs?.id || isSleeping) return;
+    const taskId = activeTaskLogs.id;
+    const controller = new AbortController();
 
     const pollLogs = async () => {
+      if (logsInFlightRef.current) return;
+      logsInFlightRef.current = true;
       try {
-        const res = await fetch(`/api/processes/${activeTaskLogs.id}/logs`, {
-          headers: { 'x-auth-token': token || '' }
+        const res = await fetch(`/api/processes/${encodeURIComponent(taskId)}/logs?offset=${logOffsetRef.current}`, {
+          headers: { 'x-auth-token': token || '' },
+          signal: controller.signal
         });
         if (res.ok) {
           const data = await res.json();
-          const currentTask = tasks.find(t => t.id === activeTaskLogs.id);
+          const currentTask = tasksRef.current.find(t => t.id === taskId);
           const isStillRunning = currentTask ? currentTask.status === 'running' : false;
-          const newLogs = data.logs || [];
+          if (typeof data.nextOffset === 'number') {
+            logOffsetRef.current = data.nextOffset;
+          }
+          const deltaLogs: string[] = Array.isArray(data.logs) ? data.logs : [];
+          const isReset = Boolean(data.reset);
+
+          if (deltaLogs.length === 0 && !isReset) {
+            setActiveTaskLogs(prev => {
+              if (!prev || prev.isRunning === isStillRunning) return prev;
+              return { ...prev, isRunning: isStillRunning };
+            });
+            return;
+          }
 
           setActiveTaskLogs(prev => {
-            if (!prev) return null;
-            if (prev.logs.length === newLogs.length && prev.isRunning === isStillRunning && prev.logs.every((l, i) => l === newLogs[i])) {
-              return prev;
-            }
+            if (!prev || prev.id !== taskId) return prev;
             if (!autoScrollLogs && modalLogContainerRef.current) {
               scrollPosRef.current = modalLogContainerRef.current.scrollTop;
             }
+            const combined = isReset ? deltaLogs : [...prev.logs, ...deltaLogs];
+            const bounded = combined.length > MAX_DISPLAY_LOGS ? combined.slice(-MAX_DISPLAY_LOGS) : combined;
             return {
               ...prev,
-              logs: newLogs,
+              logs: bounded,
               isRunning: isStillRunning
             };
           });
         }
-      } catch (err) {
-        // silent
+      } catch (err: any) {
+        if (err?.name === 'AbortError') return;
+      } finally {
+        logsInFlightRef.current = false;
       }
     };
 
-    pollLogs();
     const logInterval = setInterval(pollLogs, 2500);
-    return () => clearInterval(logInterval);
-  }, [activeTaskLogs?.id, token, tasks, isSleeping]);
+    return () => {
+      controller.abort();
+      clearInterval(logInterval);
+    };
+  }, [activeTaskLogs?.id, token, isSleeping]);
 
   const scrollToBottom = (behavior: ScrollBehavior = 'smooth') => {
     const container = modalLogContainerRef.current;
@@ -201,6 +250,29 @@ export const ProcessManager: React.FC<ProcessManagerProps> = ({ token, lang, isA
 
   // Update task state
   const [updatingTask, setUpdatingTask] = useState<BackgroundTask | null>(null);
+
+  useEffect(() => {
+    setVisitedModals((prev) => {
+      const nextDeploy = prev.deploy || isGithubDeployModalOpen;
+      const nextUpdate = prev.update || updatingTask !== null;
+      const nextPython = prev.python || isPythonPackagesModalOpen;
+      const nextDelete = prev.delete || deleteModal.isOpen;
+      if (
+        nextDeploy === prev.deploy &&
+        nextUpdate === prev.update &&
+        nextPython === prev.python &&
+        nextDelete === prev.delete
+      ) {
+        return prev;
+      }
+      return {
+        deploy: nextDeploy,
+        update: nextUpdate,
+        python: nextPython,
+        delete: nextDelete
+      };
+    });
+  }, [isGithubDeployModalOpen, updatingTask, isPythonPackagesModalOpen, deleteModal.isOpen]);
 
   const handleKillTask = async (id?: string, pid?: number) => {
     try {
@@ -277,17 +349,23 @@ export const ProcessManager: React.FC<ProcessManagerProps> = ({ token, lang, isA
 
   const handleViewLogs = async (task: BackgroundTask) => {
     try {
-      const res = await fetch(`/api/processes/${task.id}/logs`, {
+      logOffsetRef.current = 0;
+      const res = await fetch(`/api/processes/${encodeURIComponent(task.id)}/logs?offset=0`, {
         headers: { 'x-auth-token': token || '' }
       });
       if (res.ok) {
         const data = await res.json();
+        if (typeof data.nextOffset === 'number') {
+          logOffsetRef.current = data.nextOffset;
+        }
+        const initialLogs: string[] = Array.isArray(data.logs) ? data.logs : [];
+        const bounded = initialLogs.length > MAX_DISPLAY_LOGS ? initialLogs.slice(-MAX_DISPLAY_LOGS) : initialLogs;
         setAutoScrollLogs(true);
         setActiveTaskLogs({
           id: task.id,
           name: task.name,
           command: task.command,
-          logs: data.logs || [],
+          logs: bounded,
           isRunning: task.status === 'running'
         });
       }
@@ -717,52 +795,68 @@ export const ProcessManager: React.FC<ProcessManagerProps> = ({ token, lang, isA
       </AnimatePresence>
 
       {/* Update Project Modal */}
-      <ProjectUpdateModal
-        token={token}
-        lang={lang}
-        isOpen={updatingTask !== null}
-        onClose={() => setUpdatingTask(null)}
-        onSuccess={fetchProcesses}
-        task={updatingTask}
-      />
+      {(visitedModals.update || updatingTask !== null) && (
+        <Suspense fallback={null}>
+          <ProjectUpdateModal
+            token={token}
+            lang={lang}
+            isOpen={updatingTask !== null}
+            onClose={() => setUpdatingTask(null)}
+            onSuccess={fetchProcesses}
+            task={updatingTask}
+          />
+        </Suspense>
+      )}
 
       {/* GitHub-style Deploy Modal */}
-      <GithubUploadDeployModal
-        token={token}
-        lang={lang}
-        isOpen={isGithubDeployModalOpen}
-        onClose={() => setIsGithubDeployModalOpen(false)}
-        onSuccess={fetchProcesses}
-        defaultPath={defaultPath}
-        isDeployMode={true}
-        initialTaskName=""
-        initialCommand=""
-      />
+      {(visitedModals.deploy || isGithubDeployModalOpen) && (
+        <Suspense fallback={null}>
+          <GithubUploadDeployModal
+            token={token}
+            lang={lang}
+            isOpen={isGithubDeployModalOpen}
+            onClose={() => setIsGithubDeployModalOpen(false)}
+            onSuccess={fetchProcesses}
+            defaultPath={defaultPath}
+            isDeployMode={true}
+            initialTaskName=""
+            initialCommand=""
+          />
+        </Suspense>
+      )}
 
       {/* Python Packages Manager Modal */}
-      <PythonPackagesModal
-        token={token}
-        lang={lang}
-        isOpen={isPythonPackagesModalOpen}
-        onClose={() => setIsPythonPackagesModalOpen(false)}
-      />
+      {(visitedModals.python || isPythonPackagesModalOpen) && (
+        <Suspense fallback={null}>
+          <PythonPackagesModal
+            token={token}
+            lang={lang}
+            isOpen={isPythonPackagesModalOpen}
+            onClose={() => setIsPythonPackagesModalOpen(false)}
+          />
+        </Suspense>
+      )}
 
       {/* Custom Delete Confirmation Modal */}
-      <DeleteConfirmModal
-        isOpen={deleteModal.isOpen}
-        onClose={() => setDeleteModal({ isOpen: false, type: null })}
-        onConfirm={confirmExecuteTaskDelete}
-        isLoading={isDeleting}
-        lang={lang}
-        itemName={deleteModal.taskName}
-        itemType={deleteModal.type === 'clearStopped' ? (lang === 'fa' ? 'اسکریپت‌های متوقف‌شده' : 'Stopped Scripts') : (lang === 'fa' ? 'پردازش / اسکریپت' : 'Script / Process')}
-        title={lang === 'fa' ? 'تایید حذف اسکریپت پس‌زمینه' : 'Confirm Script Deletion'}
-        description={
-          deleteModal.type === 'clearStopped'
-            ? (lang === 'fa' ? 'آیا از پاکسازی و حذف تمام اسکریپت‌های متوقف‌شده اطمینان دارید؟' : 'Are you sure you want to clear all stopped scripts?')
-            : (lang === 'fa' ? 'آیا از حذف این پردازش و تمام لاگ‌های ثبت‌شده آن اطمینان دارید؟' : 'Are you sure you want to delete this process and its log history?')
-        }
-      />
+      {(visitedModals.delete || deleteModal.isOpen) && (
+        <Suspense fallback={null}>
+          <DeleteConfirmModal
+            isOpen={deleteModal.isOpen}
+            onClose={() => setDeleteModal({ isOpen: false, type: null })}
+            onConfirm={confirmExecuteTaskDelete}
+            isLoading={isDeleting}
+            lang={lang}
+            itemName={deleteModal.taskName}
+            itemType={deleteModal.type === 'clearStopped' ? (lang === 'fa' ? 'اسکریپت‌های متوقف‌شده' : 'Stopped Scripts') : (lang === 'fa' ? 'پردازش / اسکریپت' : 'Script / Process')}
+            title={lang === 'fa' ? 'تایید حذف اسکریپت پس‌زمینه' : 'Confirm Script Deletion'}
+            description={
+              deleteModal.type === 'clearStopped'
+                ? (lang === 'fa' ? 'آیا از پاکسازی و حذف تمام اسکریپت‌های متوقف‌شده اطمینان دارید؟' : 'Are you sure you want to clear all stopped scripts?')
+                : (lang === 'fa' ? 'آیا از حذف این پردازش و تمام لاگ‌های ثبت‌شده آن اطمینان دارید؟' : 'Are you sure you want to delete this process and its log history?')
+            }
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

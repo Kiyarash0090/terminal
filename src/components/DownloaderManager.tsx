@@ -1,10 +1,12 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, Suspense } from 'react';
 import { motion } from 'motion/react';
 import { Youtube, Instagram, DownloadCloud, Sparkles } from 'lucide-react';
 import { Language } from '../types';
 import { translations } from '../locales/translations';
-import { YouTubeManager } from './YouTubeManager';
-import { InstagramManager } from './InstagramManager';
+import { lazyWithRetry } from '../utils/lazyWithRetry';
+
+const YouTubeManager = lazyWithRetry(() => import('./YouTubeManager'), 'YouTubeManager');
+const InstagramManager = lazyWithRetry(() => import('./InstagramManager'), 'InstagramManager');
 
 interface DownloaderManagerProps {
   token: string | null;
@@ -22,9 +24,20 @@ export const DownloaderManager: React.FC<DownloaderManagerProps> = ({ token, lan
     const saved = localStorage.getItem('serverdash_downloader_tab');
     return (saved === 'youtube' || saved === 'instagram') ? saved : 'youtube';
   });
+  const [visitedSubTabs, setVisitedSubTabs] = useState<Set<DownloaderSubTab>>(() => {
+    const saved = localStorage.getItem('serverdash_downloader_tab');
+    const initial: DownloaderSubTab = (saved === 'youtube' || saved === 'instagram') ? saved : 'youtube';
+    return new Set([initial]);
+  });
 
   const handleSubTabChange = (tab: DownloaderSubTab) => {
     setSubTab(tab);
+    setVisitedSubTabs((prev) => {
+      if (prev.has(tab)) return prev;
+      const next = new Set(prev);
+      next.add(tab);
+      return next;
+    });
     localStorage.setItem('serverdash_downloader_tab', tab);
   };
 
@@ -163,24 +176,32 @@ export const DownloaderManager: React.FC<DownloaderManagerProps> = ({ token, lan
         </div>
       </motion.div>
 
-      {/* Downloader Sub-view Content - Pass isActive so polling completely stops when inactive */}
+      {/* Downloader Sub-view Content - Lazy visited sub-tabs so inactive sub-tab stays out of initial bundle */}
       <div>
-        <motion.div
-          initial={false}
-          animate={subTab === 'youtube' ? { opacity: 1, y: 0 } : { opacity: 0, y: 8 }}
-          transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
-          className={subTab === 'youtube' ? '' : 'hidden'}
-        >
-          <YouTubeManager lang={lang} token={token} isActive={isActive && subTab === 'youtube'} />
-        </motion.div>
-        <motion.div
-          initial={false}
-          animate={subTab === 'instagram' ? { opacity: 1, y: 0 } : { opacity: 0, y: 8 }}
-          transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
-          className={subTab === 'instagram' ? '' : 'hidden'}
-        >
-          <InstagramManager lang={lang} token={token} isActive={isActive && subTab === 'instagram'} />
-        </motion.div>
+        {visitedSubTabs.has('youtube') && (
+          <motion.div
+            initial={false}
+            animate={subTab === 'youtube' ? { opacity: 1, y: 0 } : { opacity: 0, y: 8 }}
+            transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+            className={subTab === 'youtube' ? '' : 'hidden'}
+          >
+            <Suspense fallback={<div className="flex items-center justify-center py-16"><div className="animate-spin rounded-full h-7 w-7 border-b-2 border-rose-500"></div></div>}>
+              <YouTubeManager lang={lang} token={token} isActive={isActive && subTab === 'youtube'} />
+            </Suspense>
+          </motion.div>
+        )}
+        {visitedSubTabs.has('instagram') && (
+          <motion.div
+            initial={false}
+            animate={subTab === 'instagram' ? { opacity: 1, y: 0 } : { opacity: 0, y: 8 }}
+            transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+            className={subTab === 'instagram' ? '' : 'hidden'}
+          >
+            <Suspense fallback={<div className="flex items-center justify-center py-16"><div className="animate-spin rounded-full h-7 w-7 border-b-2 border-pink-500"></div></div>}>
+              <InstagramManager lang={lang} token={token} isActive={isActive && subTab === 'instagram'} />
+            </Suspense>
+          </motion.div>
+        )}
       </div>
     </div>
   );

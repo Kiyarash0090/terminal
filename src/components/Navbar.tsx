@@ -4,9 +4,10 @@ import { AnimatePresence, motion } from 'motion/react';
 import { Language, ThemeMode, User } from '../types';
 import { translations } from '../locales/translations';
 import { useAppActiveState } from '../hooks/useAppActiveState';
+import { subscribeLiveChannel } from '../utils/liveEvents';
 import { IOSPortal, IOS_SPRING_SHEET } from './IOSGlass';
 
-const avatarImg = '/terminal_avatar.jpg';
+const avatarImg = '/terminal_avatar.webp';
 
 interface NavbarProps {
   user: User | null;
@@ -81,28 +82,13 @@ export const Navbar: React.FC<NavbarProps> = ({
   }, [isProfileDropdownOpen]);
 
   useEffect(() => {
-    if (!token) return;
-    const checkBotStatus = async () => {
-      try {
-        const resp = await fetch('/api/telegram-bot/status', {
-          headers: {
-            'Authorization': `Bearer ${token}`
-          }
-        });
-        if (resp.ok && resp.headers.get('content-type')?.includes('application/json')) {
-          const data = await resp.json();
-          setBotRunning(Boolean(data.isRunning));
-        }
-      } catch {
-        // ignore
-      }
-    };
-
-    if (!isSleeping) {
-      checkBotStatus();
-      const interval = setInterval(checkBotStatus, 12000);
-      return () => clearInterval(interval);
+    if (!token) {
+      setBotRunning(false);
+      return;
     }
+    return subscribeLiveChannel('botStatus', token, isSleeping, (data) => {
+      setBotRunning(Boolean(data?.isRunning));
+    });
   }, [token, isSleeping]);
 
   const handleAction = (action: () => void) => {

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
 import { AnimatePresence } from 'motion/react';
 import {
   FolderOpen,
@@ -43,13 +43,16 @@ import {
 } from 'lucide-react';
 import { FileItem, Language } from '../types';
 import { translations } from '../locales/translations';
-import { DirectFileUploadModal } from './DirectFileUploadModal';
-import { AdvancedCodeEditor } from './AdvancedCodeEditor';
-import { DeleteConfirmModal } from './DeleteConfirmModal';
 import { UndoToast } from './UndoToast';
-import { ArchiveViewerModal } from './ArchiveViewerModal';
-import { MediaViewerModal, isMediaFile, getMediaType } from './MediaViewerModal';
 import { UploadProgressBar } from './UploadProgressBar';
+import { isMediaFile, getMediaType } from '../utils/mediaUtils';
+import { lazyWithRetry } from '../utils/lazyWithRetry';
+
+const DirectFileUploadModal = lazyWithRetry(() => import('./DirectFileUploadModal'), 'DirectFileUploadModal');
+const AdvancedCodeEditor = lazyWithRetry(() => import('./AdvancedCodeEditor'), 'AdvancedCodeEditor');
+const DeleteConfirmModal = lazyWithRetry(() => import('./DeleteConfirmModal'), 'DeleteConfirmModal');
+const ArchiveViewerModal = lazyWithRetry(() => import('./ArchiveViewerModal'), 'ArchiveViewerModal');
+const MediaViewerModal = lazyWithRetry(() => import('./MediaViewerModal'), 'MediaViewerModal');
 import {
   collectFilesFromDataTransfer,
   isUploadCancelledError,
@@ -163,6 +166,39 @@ export const FileManager: React.FC<FileManagerProps> = ({ token, lang }) => {
   // Zip & Extract Modal States
   const [archiveViewerPath, setArchiveViewerPath] = useState<string | null>(null);
   const [mediaViewerPath, setMediaViewerPath] = useState<string | null>(null);
+  const [visitedFileModals, setVisitedFileModals] = useState<{
+    delete: boolean;
+    directUpload: boolean;
+    archiveViewer: boolean;
+    mediaViewer: boolean;
+  }>({
+    delete: false,
+    directUpload: false,
+    archiveViewer: false,
+    mediaViewer: false
+  });
+  useEffect(() => {
+    setVisitedFileModals((prev) => {
+      const nextDelete = prev.delete || deleteModal.isOpen;
+      const nextDirect = prev.directUpload || isDirectUploadModalOpen;
+      const nextArchive = prev.archiveViewer || !!archiveViewerPath;
+      const nextMedia = prev.mediaViewer || !!mediaViewerPath;
+      if (
+        nextDelete === prev.delete &&
+        nextDirect === prev.directUpload &&
+        nextArchive === prev.archiveViewer &&
+        nextMedia === prev.mediaViewer
+      ) {
+        return prev;
+      }
+      return {
+        delete: nextDelete,
+        directUpload: nextDirect,
+        archiveViewer: nextArchive,
+        mediaViewer: nextMedia
+      };
+    });
+  }, [deleteModal.isOpen, isDirectUploadModalOpen, archiveViewerPath, mediaViewerPath]);
   const [compressModal, setCompressModal] = useState<{
     paths: string[];
     defaultName: string;
@@ -1512,13 +1548,15 @@ export const FileManager: React.FC<FileManagerProps> = ({ token, lang }) => {
 
       {/* Advanced Code Editor Modal */}
       {editingFile && (
-        <AdvancedCodeEditor
-          filePath={editingFile.path}
-          initialContent={editingFile.content || ''}
-          onSave={handleSaveFile}
-          onClose={() => setEditingFile(null)}
-          lang={lang}
-        />
+        <Suspense fallback={null}>
+          <AdvancedCodeEditor
+            filePath={editingFile.path}
+            initialContent={editingFile.content || ''}
+            onSave={handleSaveFile}
+            onClose={() => setEditingFile(null)}
+            lang={lang}
+          />
+        </Suspense>
       )}
 
       {/* Compress (Zip / Tar.gz) Modal */}
@@ -2447,32 +2485,40 @@ export const FileManager: React.FC<FileManagerProps> = ({ token, lang }) => {
       )}
 
       {/* Custom Delete Confirmation Modal */}
-      <DeleteConfirmModal
-        isOpen={deleteModal.isOpen}
-        onClose={() => setDeleteModal({ isOpen: false, type: null })}
-        onConfirm={confirmExecuteDelete}
-        isLoading={isDeleting}
-        lang={lang}
-        itemName={deleteModal.itemName}
-        itemType={deleteModal.itemType}
-        count={deleteModal.count}
-        title={lang === 'fa' ? 'تایید نهایی حذف فایل یا پوشه' : 'Confirm File Deletion'}
-        description={
-          deleteModal.type === 'bulk'
-            ? (lang === 'fa' ? `آیا از حذف ${deleteModal.count} مورد انتخاب‌شده اطمینان دارید؟ این عملیات غیرقابل بازگشت است.` : `Are you sure you want to delete ${deleteModal.count} selected items? This action cannot be undone.`)
-            : (lang === 'fa' ? 'آیا از حذف این مورد اطمینان دارید؟ تمامی محتوا برای همیشه پاک خواهد شد.' : 'Are you sure you want to delete this item? All content will be permanently removed.')
-        }
-      />
+      {(visitedFileModals.delete || deleteModal.isOpen) && (
+        <Suspense fallback={null}>
+          <DeleteConfirmModal
+            isOpen={deleteModal.isOpen}
+            onClose={() => setDeleteModal({ isOpen: false, type: null })}
+            onConfirm={confirmExecuteDelete}
+            isLoading={isDeleting}
+            lang={lang}
+            itemName={deleteModal.itemName}
+            itemType={deleteModal.itemType}
+            count={deleteModal.count}
+            title={lang === 'fa' ? 'تایید نهایی حذف فایل یا پوشه' : 'Confirm File Deletion'}
+            description={
+              deleteModal.type === 'bulk'
+                ? (lang === 'fa' ? `آیا از حذف ${deleteModal.count} مورد انتخاب‌شده اطمینان دارید؟ این عملیات غیرقابل بازگشت است.` : `Are you sure you want to delete ${deleteModal.count} selected items? This action cannot be undone.`)
+                : (lang === 'fa' ? 'آیا از حذف این مورد اطمینان دارید؟ تمامی محتوا برای همیشه پاک خواهد شد.' : 'Are you sure you want to delete this item? All content will be permanently removed.')
+            }
+          />
+        </Suspense>
+      )}
 
       {/* Direct File Uploader Modal */}
-      <DirectFileUploadModal
-        token={token}
-        lang={lang}
-        isOpen={isDirectUploadModalOpen}
-        onClose={() => setIsDirectUploadModalOpen(false)}
-        onSuccess={() => fetchFiles(currentPath)}
-        currentPath={currentPath}
-      />
+      {(visitedFileModals.directUpload || isDirectUploadModalOpen) && (
+        <Suspense fallback={null}>
+          <DirectFileUploadModal
+            token={token}
+            lang={lang}
+            isOpen={isDirectUploadModalOpen}
+            onClose={() => setIsDirectUploadModalOpen(false)}
+            onSuccess={() => fetchFiles(currentPath)}
+            currentPath={currentPath}
+          />
+        </Suspense>
+      )}
 
       {/* Undo Toast Notification */}
       <AnimatePresence>
@@ -2490,30 +2536,38 @@ export const FileManager: React.FC<FileManagerProps> = ({ token, lang }) => {
       </AnimatePresence>
 
       {/* Archive Viewer / WinRAR Explorer Modal */}
-      <ArchiveViewerModal
-        isOpen={!!archiveViewerPath}
-        archivePath={archiveViewerPath}
-        currentDir={currentPath}
-        token={token || ''}
-        lang={lang}
-        onClose={() => setArchiveViewerPath(null)}
-        onExtractionSuccess={(_dest) => {
-          fetchFiles(currentPath);
-        }}
-        onArchiveUpdated={() => {
-          fetchFiles(currentPath);
-        }}
-      />
+      {(visitedFileModals.archiveViewer || !!archiveViewerPath) && (
+        <Suspense fallback={null}>
+          <ArchiveViewerModal
+            isOpen={!!archiveViewerPath}
+            archivePath={archiveViewerPath}
+            currentDir={currentPath}
+            token={token || ''}
+            lang={lang}
+            onClose={() => setArchiveViewerPath(null)}
+            onExtractionSuccess={(_dest) => {
+              fetchFiles(currentPath);
+            }}
+            onArchiveUpdated={() => {
+              fetchFiles(currentPath);
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* Media Viewer & Streaming Player Modal */}
-      <MediaViewerModal
-        isOpen={!!mediaViewerPath}
-        onClose={() => setMediaViewerPath(null)}
-        filePath={mediaViewerPath}
-        items={items}
-        token={token}
-        lang={lang}
-      />
+      {(visitedFileModals.mediaViewer || !!mediaViewerPath) && (
+        <Suspense fallback={null}>
+          <MediaViewerModal
+            isOpen={!!mediaViewerPath}
+            onClose={() => setMediaViewerPath(null)}
+            filePath={mediaViewerPath}
+            items={items}
+            token={token}
+            lang={lang}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

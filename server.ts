@@ -7,37 +7,58 @@ import https from 'https';
 import { exec, execFile, spawn, ChildProcess } from 'child_process';
 import { promisify } from 'util';
 import cors from 'cors';
+import compression from 'compression';
 import multer from 'multer';
-import { createServer as createViteServer } from 'vite';
 import { createRequire } from 'module';
 // Use native require if available, otherwise create it (fallback to path.join for bundled environments)
 const req = typeof require !== 'undefined' 
   ? require 
   : createRequire(typeof import.meta !== 'undefined' && import.meta.url ? import.meta.url : path.join(process.cwd(), 'server.js'));
-const archiverMod = req('archiver');
-const AdmZip = req('adm-zip');
 
-let path7za = '';
-try {
-  const sevenZipBin = req('7zip-bin');
-  path7za = sevenZipBin.path7za;
-  if (path7za && fs.existsSync(path7za)) {
-    try {
-      fs.chmodSync(path7za, 0o755);
-    } catch {}
-  }
-} catch (err) {
-  console.warn('7zip-bin load warning:', err);
+// Lazy-loaded heavy modules (only loaded when archive operations are invoked)
+let _archiverMod: any = null;
+let _admZipMod: any = null;
+let _path7za: string | null = null;
+let _unrarMod: any = undefined;
+
+function getArchiverMod() {
+  if (!_archiverMod) _archiverMod = req('archiver');
+  return _archiverMod;
 }
 
-let unrarMod: any = null;
-try {
-  unrarMod = req('node-unrar-js');
-} catch (err) {
-  console.warn('node-unrar-js load warning:', err);
+function getAdmZip() {
+  if (!_admZipMod) _admZipMod = req('adm-zip');
+  return _admZipMod;
+}
+
+function get7zaPath(): string {
+  if (_path7za !== null) return _path7za;
+  try {
+    const sevenZipBin = req('7zip-bin');
+    _path7za = sevenZipBin.path7za || '';
+    if (_path7za && fs.existsSync(_path7za)) {
+      try { fs.chmodSync(_path7za, 0o755); } catch {}
+    }
+  } catch (err) {
+    console.warn('7zip-bin load warning:', err);
+    _path7za = '';
+  }
+  return _path7za;
+}
+
+function getUnrarMod(): any {
+  if (_unrarMod !== undefined) return _unrarMod;
+  try {
+    _unrarMod = req('node-unrar-js');
+  } catch (err) {
+    console.warn('node-unrar-js load warning:', err);
+    _unrarMod = null;
+  }
+  return _unrarMod;
 }
 
 function createArchiverInstance(format: string, options: any = {}) {
+  const archiverMod = getArchiverMod();
   if (typeof archiverMod === 'function') {
     return archiverMod(format, options);
   }
@@ -54,10 +75,11 @@ const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
 
 async function run7za(args: string[], options: any = {}): Promise<{ stdout: string; stderr: string }> {
-  if (!path7za || !fs.existsSync(path7za)) {
+  const p7za = get7zaPath();
+  if (!p7za || !fs.existsSync(p7za)) {
     throw new Error('ابزار 7-Zip در سیستم یافت نشد');
   }
-  const result: any = await execFileAsync(path7za, args, { encoding: 'utf8', maxBuffer: 50 * 1024 * 1024, ...options });
+  const result: any = await execFileAsync(p7za, args, { encoding: 'utf8', maxBuffer: 50 * 1024 * 1024, ...options });
   return {
     stdout: typeof result.stdout === 'string' ? result.stdout : (result.stdout ? result.stdout.toString('utf8') : ''),
     stderr: typeof result.stderr === 'string' ? result.stderr : (result.stderr ? result.stderr.toString('utf8') : '')
@@ -186,6 +208,20 @@ const PORT = Number(process.env.SERVER_PORT || 3000);
 const PLATFORM_PORT = Number(process.env.PORT || 0);
 const app = express();
 
+app.use(compression({
+  filter: (request, response) => {
+    const p = request.path || '';
+    if (
+      p === '/api/events' ||
+      p.includes('/stream') ||
+      p.includes('/exec-stream') ||
+      p.includes('/download')
+    ) {
+      return false;
+    }
+    return compression.filter(request, response);
+  }
+}));
 app.use(cors({
   origin: process.env.CORS_ORIGIN || true, // Allow same-origin in dev; configure in production
   methods: ['GET', 'POST', 'PUT', 'DELETE'],
@@ -1015,16 +1051,24 @@ const METRICS_HISTORY_FILE = path.join(process.cwd(), '.serverdash_metrics.json'
 function loadMetricsHistory(): any[] {
   try {
     if (fs.existsSync(METRICS_HISTORY_FILE)) {
-      return JSON.parse(fs.readFileSync(METRICS_HISTORY_FILE, 'utf-8'));
+      const parsed = JSON.parse(fs.readFileSync(METRICS_HISTORY_FILE, 'utf-8'));
+      return Array.isArray(parsed) ? parsed.slice(-30) : [];
     }
   } catch {}
   return [];
 }
 
-function saveMetricsHistory(history: any[]) {
-  try {
-    fs.writeFileSync(METRICS_HISTORY_FILE, JSON.stringify(history));
-  } catch {}
+let metricsSaveTimer: ReturnType<typeof setTimeout> | null = null;
+let metricsHistoryDirty = false;
+function scheduleMetricsHistorySave() {
+  metricsHistoryDirty = true;
+  if (metricsSaveTimer) return;
+  metricsSaveTimer = setTimeout(() => {
+    metricsSaveTimer = null;
+    if (!metricsHistoryDirty) return;
+    metricsHistoryDirty = false;
+    fsPromises.writeFile(METRICS_HISTORY_FILE, JSON.stringify(metricsHistory)).catch(() => {});
+  }, 15_000);
 }
 
 const metricsHistory: any[] = loadMetricsHistory();
@@ -1032,41 +1076,65 @@ let prevNetRx = 0;
 let prevNetTx = 0;
 let prevNetTime = Date.now();
 
-function getCgroupCpuUsageNs(): number {
+// Detect cgroup & procfs paths once at startup instead of calling existsSync every sample
+const cgroupPaths = (() => {
+  const pick = (candidates: string[]) => candidates.find((p) => {
+    try { return fs.existsSync(p); } catch { return false; }
+  }) || null;
+
+  return {
+    cpuUsageV1: pick(['/sys/fs/cgroup/cpuacct/cpuacct.usage', '/sys/fs/cgroup/cpu,cpuacct/cpuacct.usage']),
+    cpuStatV2: pick(['/sys/fs/cgroup/cpu.stat']),
+    cpuQuotaV1: pick(['/sys/fs/cgroup/cpu/cpu.cfs_quota_us']),
+    cpuPeriodV1: pick(['/sys/fs/cgroup/cpu/cpu.cfs_period_us']),
+    cpuMaxV2: pick(['/sys/fs/cgroup/cpu.max']),
+    memLimit: pick(['/sys/fs/cgroup/memory/memory.limit_in_bytes', '/sys/fs/cgroup/memory.max']),
+    memUsage: pick(['/sys/fs/cgroup/memory/memory.usage_in_bytes', '/sys/fs/cgroup/memory.current']),
+    procNetDev: fs.existsSync('/proc/net/dev')
+  };
+})();
+
+const hostPlatformStr = `${os.type()} ${os.release()} (${os.arch()})`;
+const hostNameStr = os.hostname();
+const hostCpuModel = os.cpus()[0]?.model || 'Generic Linux CPU';
+const hostCpuCount = os.cpus().length || 1;
+const hostTotalMem = os.totalmem();
+
+async function getCgroupCpuUsageNs(): Promise<number> {
   try {
-    if (fs.existsSync('/sys/fs/cgroup/cpuacct/cpuacct.usage')) {
-      return parseInt(fs.readFileSync('/sys/fs/cgroup/cpuacct/cpuacct.usage', 'utf8').trim(), 10) || 0;
+    if (cgroupPaths.cpuUsageV1) {
+      const content = await fsPromises.readFile(cgroupPaths.cpuUsageV1, 'utf8');
+      return parseInt(content.trim(), 10) || 0;
     }
-    if (fs.existsSync('/sys/fs/cgroup/cpu,cpuacct/cpuacct.usage')) {
-      return parseInt(fs.readFileSync('/sys/fs/cgroup/cpu,cpuacct/cpuacct.usage', 'utf8').trim(), 10) || 0;
-    }
-    if (fs.existsSync('/sys/fs/cgroup/cpu.stat')) {
-      const content = fs.readFileSync('/sys/fs/cgroup/cpu.stat', 'utf8');
+    if (cgroupPaths.cpuStatV2) {
+      const content = await fsPromises.readFile(cgroupPaths.cpuStatV2, 'utf8');
       const match = content.match(/usage_usec\s+(\d+)/);
       if (match) return parseInt(match[1], 10) * 1000;
     }
-  } catch (e) {}
+  } catch {}
   return 0;
 }
 
-function getContainerResourceMetrics() {
+async function getContainerResourceMetrics() {
   let isContainer = false;
-  let cpuCores = os.cpus().length;
-  let totalMemBytes = os.totalmem();
-  let freeMemBytes = os.freemem();
-  let usedMemBytes = totalMemBytes - freeMemBytes;
+  let cpuCores = hostCpuCount;
+  let totalMemBytes = hostTotalMem;
+  let usedMemBytes = hostTotalMem - os.freemem();
 
-  // 1. Cgroup CPU Cores Quota
   try {
-    if (fs.existsSync('/sys/fs/cgroup/cpu/cpu.cfs_quota_us') && fs.existsSync('/sys/fs/cgroup/cpu/cpu.cfs_period_us')) {
-      const quota = parseInt(fs.readFileSync('/sys/fs/cgroup/cpu/cpu.cfs_quota_us', 'utf8').trim(), 10);
-      const period = parseInt(fs.readFileSync('/sys/fs/cgroup/cpu/cpu.cfs_period_us', 'utf8').trim(), 10);
+    if (cgroupPaths.cpuQuotaV1 && cgroupPaths.cpuPeriodV1) {
+      const [quotaStr, periodStr] = await Promise.all([
+        fsPromises.readFile(cgroupPaths.cpuQuotaV1, 'utf8'),
+        fsPromises.readFile(cgroupPaths.cpuPeriodV1, 'utf8')
+      ]);
+      const quota = parseInt(quotaStr.trim(), 10);
+      const period = parseInt(periodStr.trim(), 10);
       if (quota > 0 && period > 0) {
         cpuCores = Math.round((quota / period) * 10) / 10;
         isContainer = true;
       }
-    } else if (fs.existsSync('/sys/fs/cgroup/cpu.max')) {
-      const parts = fs.readFileSync('/sys/fs/cgroup/cpu.max', 'utf8').trim().split(/\s+/);
+    } else if (cgroupPaths.cpuMaxV2) {
+      const parts = (await fsPromises.readFile(cgroupPaths.cpuMaxV2, 'utf8')).trim().split(/\s+/);
       if (parts.length >= 2 && parts[0] !== 'max') {
         const quota = parseInt(parts[0], 10);
         const period = parseInt(parts[1], 10);
@@ -1076,26 +1144,19 @@ function getContainerResourceMetrics() {
         }
       }
     }
-  } catch (e) {}
+  } catch {}
 
-  // 2. Cgroup Memory Limits & Usage
   try {
     let limitBytes = 0;
     let usageBytes = 0;
-
-    if (fs.existsSync('/sys/fs/cgroup/memory/memory.limit_in_bytes')) {
-      limitBytes = parseInt(fs.readFileSync('/sys/fs/cgroup/memory/memory.limit_in_bytes', 'utf8').trim(), 10);
-    } else if (fs.existsSync('/sys/fs/cgroup/memory.max')) {
-      const val = fs.readFileSync('/sys/fs/cgroup/memory.max', 'utf8').trim();
-      if (val !== 'max') limitBytes = parseInt(val, 10);
+    if (cgroupPaths.memLimit) {
+      const val = (await fsPromises.readFile(cgroupPaths.memLimit, 'utf8')).trim();
+      if (val !== 'max') limitBytes = parseInt(val, 10) || 0;
     }
-
-    if (fs.existsSync('/sys/fs/cgroup/memory/memory.usage_in_bytes')) {
-      usageBytes = parseInt(fs.readFileSync('/sys/fs/cgroup/memory/memory.usage_in_bytes', 'utf8').trim(), 10);
-    } else if (fs.existsSync('/sys/fs/cgroup/memory.current')) {
-      usageBytes = parseInt(fs.readFileSync('/sys/fs/cgroup/memory.current', 'utf8').trim(), 10);
+    if (cgroupPaths.memUsage) {
+      const val = (await fsPromises.readFile(cgroupPaths.memUsage, 'utf8')).trim();
+      usageBytes = parseInt(val, 10) || 0;
     }
-
     if (limitBytes > 0 && limitBytes < 1000 * 1024 * 1024 * 1024) {
       totalMemBytes = limitBytes;
       isContainer = true;
@@ -1104,7 +1165,7 @@ function getContainerResourceMetrics() {
       usedMemBytes = usageBytes;
       isContainer = true;
     }
-  } catch (e) {}
+  } catch {}
 
   const ramTotalMB = Math.round(totalMemBytes / (1024 * 1024));
   const ramUsedMB = Math.round(usedMemBytes / (1024 * 1024));
@@ -1114,50 +1175,61 @@ function getContainerResourceMetrics() {
   return { isContainer, cpuCores, ramTotalMB, ramUsedMB, ramFreeMB, ramPercent };
 }
 
-function calculateCpuUsage(cores: number): Promise<number> {
-  return new Promise((resolve) => {
-    const ns1 = getCgroupCpuUsageNs();
-    const t1 = process.hrtime.bigint();
+// Continuous delta CPU sampler (no artificial 200ms sleep on requests)
+let prevCgroupCpuSample: { ns: number; timeNs: bigint } | null = null;
+let prevOsCpuSample: os.CpuInfo[] | null = null;
 
-    if (ns1 > 0) {
-      setTimeout(() => {
-        const ns2 = getCgroupCpuUsageNs();
-        const t2 = process.hrtime.bigint();
-        const timeDiffNs = Number(t2 - t1);
-        const cpuDiffNs = ns2 - ns1;
-        if (timeDiffNs > 0 && cpuDiffNs >= 0) {
-          const pct = (cpuDiffNs / (timeDiffNs * (cores || 1))) * 100;
-          resolve(Math.max(0, Math.min(100, Math.round(pct * 10) / 10)));
-        } else {
-          resolve(0);
-        }
-      }, 200);
-    } else {
-      const cpus1 = os.cpus();
-      setTimeout(() => {
-        const cpus2 = os.cpus();
-        let idleDiff = 0;
-        let totalDiff = 0;
+async function calculateCpuUsage(cores: number): Promise<number> {
+  const nsNow = await getCgroupCpuUsageNs();
+  const timeNow = process.hrtime.bigint();
 
-        for (let i = 0; i < cpus1.length; i++) {
-          const cpu1 = cpus1[i];
-          const cpu2 = cpus2[i];
-
-          const idle1 = cpu1.times.idle;
-          const idle2 = cpu2.times.idle;
-
-          const total1 = Object.values(cpu1.times).reduce((a, b) => a + b, 0);
-          const total2 = Object.values(cpu2.times).reduce((a, b) => a + b, 0);
-
-          idleDiff += idle2 - idle1;
-          totalDiff += total2 - total1;
-        }
-
-        const percent = totalDiff > 0 ? 100 - Math.floor((100 * idleDiff) / totalDiff) : 0;
-        resolve(Math.max(0, Math.min(100, percent)));
-      }, 200);
+  if (nsNow > 0) {
+    if (!prevCgroupCpuSample) {
+      prevCgroupCpuSample = { ns: nsNow, timeNs: timeNow };
+      await new Promise((r) => setTimeout(r, 100));
+      const ns2 = await getCgroupCpuUsageNs();
+      const t2 = process.hrtime.bigint();
+      const dt = Number(t2 - prevCgroupCpuSample.timeNs);
+      const dc = ns2 - prevCgroupCpuSample.ns;
+      prevCgroupCpuSample = { ns: ns2, timeNs: t2 };
+      if (dt > 0 && dc >= 0) {
+        return Math.max(0, Math.min(100, Math.round((dc / (dt * (cores || 1))) * 1000) / 10));
+      }
+      return 0;
     }
-  });
+    const timeDiffNs = Number(timeNow - prevCgroupCpuSample.timeNs);
+    const cpuDiffNs = nsNow - prevCgroupCpuSample.ns;
+    prevCgroupCpuSample = { ns: nsNow, timeNs: timeNow };
+    if (timeDiffNs > 0 && cpuDiffNs >= 0) {
+      const pct = (cpuDiffNs / (timeDiffNs * (cores || 1))) * 100;
+      return Math.max(0, Math.min(100, Math.round(pct * 10) / 10));
+    }
+    return 0;
+  }
+
+  let cpus1 = prevOsCpuSample;
+  if (!cpus1) {
+    cpus1 = os.cpus();
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  const cpus2 = os.cpus();
+  prevOsCpuSample = cpus2;
+
+  let idleDiff = 0;
+  let totalDiff = 0;
+  for (let i = 0; i < cpus1.length; i++) {
+    const cpu1 = cpus1[i];
+    const cpu2 = cpus2[i];
+    if (!cpu1 || !cpu2) continue;
+    const idle1 = cpu1.times.idle;
+    const idle2 = cpu2.times.idle;
+    const total1 = cpu1.times.user + cpu1.times.nice + cpu1.times.sys + cpu1.times.idle + cpu1.times.irq;
+    const total2 = cpu2.times.user + cpu2.times.nice + cpu2.times.sys + cpu2.times.idle + cpu2.times.irq;
+    idleDiff += idle2 - idle1;
+    totalDiff += total2 - total1;
+  }
+  const percent = totalDiff > 0 ? 100 - Math.floor((100 * idleDiff) / totalDiff) : 0;
+  return Math.max(0, Math.min(100, percent));
 }
 
 let cachedDiskMetrics = {
@@ -1169,56 +1241,57 @@ let cachedDiskMetrics = {
 };
 let lastDiskMetricsCheck = 0;
 
-app.get('/api/metrics/live', async (req: Request, res: Response) => {
+async function refreshDiskMetricsIfNeeded() {
+  if (Date.now() - lastDiskMetricsCheck <= 20_000) return;
   try {
-    const containerRes = getContainerResourceMetrics();
+    const stats = await fsPromises.statfs(process.cwd()).catch(() => fsPromises.statfs('/'));
+    const bsize = Number(stats.bsize) || 4096;
+    const totalBytes = Number(stats.blocks) * bsize;
+    const availBytes = Number(stats.bavail ?? stats.bfree) * bsize;
+    const freeBytes = Number(stats.bfree) * bsize;
+    const usedBytes = Math.max(0, totalBytes - freeBytes);
+    if (totalBytes > 0) {
+      const gb = 1024 * 1024 * 1024;
+      cachedDiskMetrics = {
+        totalGB: Math.round((totalBytes / gb) * 10) / 10,
+        usedGB: Math.round((usedBytes / gb) * 10) / 10,
+        freeGB: Math.round((availBytes / gb) * 10) / 10,
+        usedMB: Math.round(usedBytes / (1024 * 1024)),
+        percent: Math.max(0.1, Math.round(((usedBytes / totalBytes) * 100) * 10) / 10)
+      };
+      lastDiskMetricsCheck = Date.now();
+    }
+  } catch {
+    // Keep previous cached values
+  }
+}
+
+let latestMetricsSnapshot: any = metricsHistory.length > 0 ? metricsHistory[metricsHistory.length - 1] : null;
+let lastMetricsSampleTime = 0;
+let metricsSampleInFlight: Promise<any> | null = null;
+
+async function sampleSystemMetrics(forceRefresh = false, forceRailway = false): Promise<any> {
+  const now = Date.now();
+  if (!forceRefresh && !forceRailway && latestMetricsSnapshot && (now - lastMetricsSampleTime) < 3500) {
+    return latestMetricsSnapshot;
+  }
+  if (metricsSampleInFlight && !forceRailway) {
+    return metricsSampleInFlight;
+  }
+
+  const run = (async () => {
+    const [containerRes] = await Promise.all([
+      getContainerResourceMetrics(),
+      refreshDiskMetricsIfNeeded()
+    ]);
     const cpuPercent = await calculateCpuUsage(containerRes.cpuCores);
 
-    // Cached disk calculation to avoid spawning shell processes every 3 seconds
-    if (Date.now() - lastDiskMetricsCheck > 20000) {
-      try {
-        let dfStr = '';
-        try {
-          const { stdout } = await execAsync("df -k . | tail -n 1");
-          dfStr = stdout;
-        } catch {
-          const { stdout } = await execAsync("df -k / | tail -n 1");
-          dfStr = stdout;
-        }
-        const parts = dfStr.trim().split(/\s+/);
-        if (parts.length >= 4) {
-          const totalK = parseInt(parts[1], 10);
-          const usedK = parseInt(parts[2], 10);
-          const freeK = parseInt(parts[3], 10);
-          if (!isNaN(totalK) && totalK > 0) {
-            cachedDiskMetrics = {
-              totalGB: Math.round((totalK / (1024 * 1024)) * 10) / 10,
-              usedGB: Math.round((usedK / (1024 * 1024)) * 10) / 10,
-              freeGB: Math.round((freeK / (1024 * 1024)) * 10) / 10,
-              usedMB: Math.round(usedK / 1024),
-              percent: Math.max(0.1, Math.round(((usedK / totalK) * 100) * 10) / 10)
-            };
-            lastDiskMetricsCheck = Date.now();
-          }
-        }
-      } catch {
-        // Fallback to previous cached values
-      }
-    }
-
-    const diskTotalGB = cachedDiskMetrics.totalGB;
-    const diskUsedGB = cachedDiskMetrics.usedGB;
-    const diskFreeGB = cachedDiskMetrics.freeGB;
-    const diskUsedMB = cachedDiskMetrics.usedMB;
-    const diskPercent = cachedDiskMetrics.percent;
-
-    // Network traffic calculation - read real data from /proc/net/dev on Linux
     let currentRx = 0;
     let currentTx = 0;
-    try {
-      if (fs.existsSync('/proc/net/dev')) {
-        const netDev = fs.readFileSync('/proc/net/dev', 'utf8');
-        const lines = netDev.split('\n').slice(2); // Skip header lines
+    if (cgroupPaths.procNetDev) {
+      try {
+        const netDev = await fsPromises.readFile('/proc/net/dev', 'utf8');
+        const lines = netDev.split('\n').slice(2);
         for (const line of lines) {
           const parts = line.trim().split(/[\s:]+/);
           if (parts.length >= 10) {
@@ -1226,33 +1299,27 @@ app.get('/api/metrics/live', async (req: Request, res: Response) => {
             currentTx += parseInt(parts[9], 10) || 0;
           }
         }
-      } else {
-        // Fallback for non-Linux: use os.networkInterfaces() to at least get interface names
-        const networkInterfaces = os.networkInterfaces();
-        Object.keys(networkInterfaces).forEach(() => {
-          currentRx += 0;
-          currentTx += 0;
-        });
-      }
-    } catch {
-      // If reading fails, use 0
+      } catch {}
     }
 
-    const now = Date.now();
-    const timeDiffSec = (now - prevNetTime) / 1000 || 1;
-    const netRxKbps = Math.round((Math.abs(currentRx - prevNetRx) / timeDiffSec) * 10) / 10;
-    const netTxKbps = Math.round((Math.abs(currentTx - prevNetTx) / timeDiffSec) * 10) / 10;
+    const sampleNow = Date.now();
+    const timeDiffSec = (sampleNow - prevNetTime) / 1000 || 1;
+    const netRxKbps = prevNetTime > 0 && prevNetRx > 0
+      ? Math.round((Math.abs(currentRx - prevNetRx) / timeDiffSec) * 10) / 10
+      : 0;
+    const netTxKbps = prevNetTime > 0 && prevNetTx > 0
+      ? Math.round((Math.abs(currentTx - prevNetTx) / timeDiffSec) * 10) / 10
+      : 0;
     prevNetRx = currentRx;
     prevNetTx = currentTx;
-    prevNetTime = now;
+    prevNetTime = sampleNow;
 
     const hasRailway = Boolean(getConfiguredRailwayToken());
     let railwayInfo: any = null;
     let railwayError: string | null = null;
 
     if (hasRailway) {
-      const forceRailway = req.query.refreshRailway === '1';
-      if (!forceRailway && railwayCache.data && Date.now() - railwayCache.timestamp < 60_000) {
+      if (!forceRailway && railwayCache.data && sampleNow - railwayCache.timestamp < 60_000) {
         railwayInfo = railwayCache.data;
         railwayError = railwayCache.error;
       } else {
@@ -1272,24 +1339,24 @@ app.get('/api/metrics/live', async (req: Request, res: Response) => {
     }
 
     const snapshot = {
-      timestamp: now,
+      timestamp: sampleNow,
       cpuPercent,
       cpuCores: containerRes.cpuCores,
-      cpuModel: containerRes.isContainer ? `Container (${containerRes.cpuCores} Cores)` : (os.cpus()[0]?.model || 'Generic Linux CPU'),
+      cpuModel: containerRes.isContainer ? `Container (${containerRes.cpuCores} Cores)` : hostCpuModel,
       ramTotalMB: containerRes.ramTotalMB,
       ramUsedMB: containerRes.ramUsedMB,
       ramFreeMB: containerRes.ramFreeMB,
       ramPercent: containerRes.ramPercent,
-      diskTotalGB,
-      diskUsedGB,
-      diskFreeGB,
-      diskUsedMB,
-      diskPercent,
+      diskTotalGB: cachedDiskMetrics.totalGB,
+      diskUsedGB: cachedDiskMetrics.usedGB,
+      diskFreeGB: cachedDiskMetrics.freeGB,
+      diskUsedMB: cachedDiskMetrics.usedMB,
+      diskPercent: cachedDiskMetrics.percent,
       netRxKbps,
       netTxKbps,
       uptimeSeconds: Math.floor(os.uptime()),
-      platform: `${os.type()} ${os.release()} (${os.arch()})`,
-      hostname: os.hostname(),
+      platform: hostPlatformStr,
+      hostname: hostNameStr,
       loadAvg: os.loadavg().map(n => Math.round(n * 100) / 100),
       isContainer: containerRes.isContainer,
       containerInfo: containerRes.isContainer ? `منابع کانتینر (سهمیه: ${containerRes.cpuCores} هسته پردازنده، ${Math.round(containerRes.ramTotalMB / 1024 * 10) / 10} گیگابایت رم)` : undefined,
@@ -1298,13 +1365,46 @@ app.get('/api/metrics/live', async (req: Request, res: Response) => {
       railwayError
     };
 
+    latestMetricsSnapshot = snapshot;
+    lastMetricsSampleTime = sampleNow;
     metricsHistory.push(snapshot);
-    if (metricsHistory.length > 30) metricsHistory.shift();
-    saveMetricsHistory(metricsHistory);
+    if (metricsHistory.length > 30) {
+      metricsHistory.splice(0, metricsHistory.length - 30);
+    }
+    scheduleMetricsHistorySave();
+    return snapshot;
+  })();
+
+  metricsSampleInFlight = run;
+  try {
+    return await run;
+  } finally {
+    if (metricsSampleInFlight === run) {
+      metricsSampleInFlight = null;
+    }
+  }
+}
+
+app.get('/api/metrics/live', async (req: Request, res: Response) => {
+  try {
+    const forceRailway = req.query.refreshRailway === '1';
+    const since = parseInt((req.query.since as string) || '0', 10) || 0;
+    const snapshot = await sampleSystemMetrics(forceRailway, forceRailway);
+
+    const etag = `W/"m-${snapshot.timestamp}"`;
+    if (!forceRailway && req.headers['if-none-match'] === etag) {
+      return res.status(304).end();
+    }
+    res.setHeader('ETag', etag);
+
+    const historyPayload = since > 0
+      ? metricsHistory.filter((pt) => pt.timestamp > since)
+      : metricsHistory;
 
     res.json({
       current: snapshot,
-      history: metricsHistory
+      history: historyPayload,
+      delta: since > 0
     });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -1323,10 +1423,22 @@ interface BackgroundTask {
   completedAt?: string;
   exitCode?: number | null;
   logs: string[];
+  totalLogCount?: number;
   useVpn?: boolean;
   autoRestartOnCrash?: boolean;
   crashCount?: number;
   recentCrashTimestamps?: number[];
+}
+
+function appendTaskLog(task: BackgroundTask, line: string, maxLogs = 2000) {
+  if (typeof task.totalLogCount !== 'number') {
+    task.totalLogCount = task.logs.length;
+  }
+  task.logs.push(line);
+  task.totalLogCount += 1;
+  if (task.logs.length > maxLogs + 150) {
+    task.logs.splice(0, task.logs.length - maxLogs);
+  }
 }
 
 const CWD_FILE = path.join(process.cwd(), '.terminal_cwd');
@@ -1489,8 +1601,7 @@ app.post('/api/terminal/exec-stream', async (req: Request, res: Response) => {
 
     child.stdout.on('data', (chunk: Buffer) => {
       const text = chunk.toString('utf-8');
-      taskData.logs.push(text);
-      if (taskData.logs.length > 2000) taskData.logs.shift();
+      appendTaskLog(taskData, text, 2000);
       if (!res.writableEnded) {
         res.write(`data: ${JSON.stringify({ type: 'output', text })}\n\n`);
       }
@@ -1498,8 +1609,7 @@ app.post('/api/terminal/exec-stream', async (req: Request, res: Response) => {
 
     child.stderr.on('data', (chunk: Buffer) => {
       const text = chunk.toString('utf-8');
-      taskData.logs.push(text);
-      if (taskData.logs.length > 2000) taskData.logs.shift();
+      appendTaskLog(taskData, text, 2000);
       if (!res.writableEnded) {
         res.write(`data: ${JSON.stringify({ type: 'output', text })}\n\n`);
       }
@@ -1514,7 +1624,7 @@ app.post('/api/terminal/exec-stream', async (req: Request, res: Response) => {
       taskData.status = code === 0 ? 'completed' : 'failed';
       taskData.exitCode = code;
       taskData.completedAt = new Date().toISOString();
-      taskData.logs.push(`\n[Process exited with code ${code ?? 0}]\n`);
+      appendTaskLog(taskData, `\n[Process exited with code ${code ?? 0}]\n`, 2000);
 
       if (!res.writableEnded) {
         res.write(`data: ${JSON.stringify({ type: 'exit', exitCode: code ?? 0, cwd: updatedCwd || execCwd })}\n\n`);
@@ -1528,7 +1638,7 @@ app.post('/api/terminal/exec-stream', async (req: Request, res: Response) => {
       taskData.status = 'failed';
       taskData.exitCode = 1;
       taskData.completedAt = new Date().toISOString();
-      taskData.logs.push(`\n[Execution error: ${err.message}]\n`);
+      appendTaskLog(taskData, `\n[Execution error: ${err.message}]\n`, 2000);
 
       if (!res.writableEnded) {
         res.write(`data: ${JSON.stringify({ type: 'output', text: `Error: ${err.message}\n` })}\n\n`);
@@ -1614,15 +1724,13 @@ app.post('/api/terminal/exec', async (req: Request, res: Response) => {
     child.stdout?.on('data', (chunk: Buffer) => {
       const text = chunk.toString('utf-8');
       stdoutData += text;
-      taskData.logs.push(text);
-      if (taskData.logs.length > 1000) taskData.logs.shift();
+      appendTaskLog(taskData, text, 1000);
     });
 
     child.stderr?.on('data', (chunk: Buffer) => {
       const text = chunk.toString('utf-8');
       stderrData += text;
-      taskData.logs.push(text);
-      if (taskData.logs.length > 1000) taskData.logs.shift();
+      appendTaskLog(taskData, text, 1000);
     });
 
     child.on('close', (code: number | null) => {
@@ -1634,7 +1742,7 @@ app.post('/api/terminal/exec', async (req: Request, res: Response) => {
       taskData.status = code === 0 ? 'completed' : 'failed';
       taskData.exitCode = code;
       taskData.completedAt = new Date().toISOString();
-      taskData.logs.push(`\n[Process exited with code ${code ?? 0}]\n`);
+      appendTaskLog(taskData, `\n[Process exited with code ${code ?? 0}]\n`, 1000);
       notifyProcessExit(taskData);
 
       const outputStr = (stdoutData || '') + (stderrData ? (stdoutData ? '\n' : '') + stderrData : '');
@@ -1864,13 +1972,20 @@ app.get('/api/files/list', async (req: Request, res: Response) => {
         });
       }
     }
-    const items = await Promise.all(
-      filteredFiles.map(async (name) => {
+    // Bounded concurrency stat so large directories do not spawn thousands of parallel syscalls
+    const STAT_CONCURRENCY = 32;
+    const items: any[] = new Array(filteredFiles.length);
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(STAT_CONCURRENCY, filteredFiles.length) }, async () => {
+      while (true) {
+        const idx = cursor++;
+        if (idx >= filteredFiles.length) break;
+        const name = filteredFiles[idx];
         const itemPath = path.join(resolvedPath, name);
         try {
           const s = await fsPromises.stat(itemPath);
           const modeOctal = (s.mode & 0o777).toString(8);
-          return {
+          items[idx] = {
             name,
             path: itemPath,
             isDirectory: s.isDirectory(),
@@ -1880,7 +1995,7 @@ app.get('/api/files/list', async (req: Request, res: Response) => {
             extension: name.includes('.') ? name.split('.').pop() : ''
           };
         } catch {
-          return {
+          items[idx] = {
             name,
             path: itemPath,
             isDirectory: false,
@@ -1889,8 +2004,9 @@ app.get('/api/files/list', async (req: Request, res: Response) => {
             modifiedAt: new Date().toISOString()
           };
         }
-      })
-    );
+      }
+    });
+    await Promise.all(workers);
 
     // Sort: directories first, then files
     items.sort((a, b) => {
@@ -2747,6 +2863,7 @@ app.post('/api/files/extract', async (req: Request, res: Response) => {
       res.json({ success: true, message: 'فایل 7-Zip با موفقیت استخراج شد', destination: dest });
     } else if (lower.endsWith('.rar')) {
       let extractedWithUnrar = false;
+      const unrarMod = getUnrarMod();
       if (unrarMod) {
         try {
           const extractor = await unrarMod.createExtractorFromFile({ filepath: archivePath, targetPath: dest, password: pass });
@@ -2764,6 +2881,7 @@ app.post('/api/files/extract', async (req: Request, res: Response) => {
     } else if (lower.endsWith('.zip')) {
       if (!pass) {
         try {
+          const AdmZip = getAdmZip();
           const zip = new AdmZip(archivePath);
           zip.extractAllTo(dest, true);
           return res.json({ success: true, message: 'فایل Zip با موفقیت استخراج شد', destination: dest });
@@ -2784,6 +2902,7 @@ app.post('/api/files/extract', async (req: Request, res: Response) => {
         res.json({ success: true, message: 'فایل با موفقیت استخراج شد', destination: dest });
       } catch {
         try {
+          const AdmZip = getAdmZip();
           const zip = new AdmZip(archivePath);
           zip.extractAllTo(dest, true);
           res.json({ success: true, message: 'فایل با موفقیت استخراج شد', destination: dest });
@@ -2829,6 +2948,7 @@ app.get('/api/files/archive/inspect', async (req: Request, res: Response) => {
     } else if (lower.endsWith('.rar')) {
       format = 'rar';
       let loaded = false;
+      const unrarMod = getUnrarMod();
       if (unrarMod) {
         try {
           const extractor = await unrarMod.createExtractorFromFile({ filepath: archivePath });
@@ -2854,6 +2974,7 @@ app.get('/api/files/archive/inspect', async (req: Request, res: Response) => {
     } else if (lower.endsWith('.zip')) {
       format = 'zip';
       try {
+        const AdmZip = getAdmZip();
         const zip = new AdmZip(archivePath);
         const zipEntries = zip.getEntries();
         entries = zipEntries.map(entry => ({
@@ -2900,6 +3021,7 @@ app.get('/api/files/archive/inspect', async (req: Request, res: Response) => {
         format = 'archive';
       } catch {
         try {
+          const AdmZip = getAdmZip();
           const zip = new AdmZip(archivePath);
           const zipEntries = zip.getEntries();
           entries = zipEntries.map(entry => ({
@@ -2949,7 +3071,11 @@ app.get('/api/files/archive/file', async (req: Request, res: Response) => {
     const fileName = entryName.split('/').filter(Boolean).pop() || 'file';
 
     if (lower.endsWith('.7z')) {
-      const { stdout } = await execFileAsync(path7za, ['x', '-so', archivePath, entryName], {
+      const p7za = get7zaPath();
+      if (!p7za || !fs.existsSync(p7za)) {
+        return res.status(500).json({ error: 'ابزار 7-Zip در سیستم یافت نشد' });
+      }
+      const { stdout } = await execFileAsync(p7za, ['x', '-so', archivePath, entryName], {
         encoding: 'buffer',
         maxBuffer: 50 * 1024 * 1024
       });
@@ -2991,6 +3117,7 @@ app.get('/api/files/archive/file', async (req: Request, res: Response) => {
 
       try {
         let extracted = false;
+        const unrarMod = getUnrarMod();
         if (unrarMod) {
           try {
             const ext = await unrarMod.createExtractorFromFile({ filepath: archivePath, targetPath: tempDir });
@@ -3041,6 +3168,7 @@ app.get('/api/files/archive/file', async (req: Request, res: Response) => {
         try { await fsPromises.rm(tempDir, { recursive: true, force: true }); } catch {}
       }
     } else if (lower.endsWith('.zip')) {
+      const AdmZip = getAdmZip();
       const zip = new AdmZip(archivePath);
       const entry = zip.getEntry(entryName);
       if (!entry) {
@@ -3153,6 +3281,7 @@ app.post('/api/files/archive/extract-entries', async (req: Request, res: Respons
       res.json({ success: true, message: `${entries.length} مورد با موفقیت استخراج شد`, destination: dest });
     } else if (lower.endsWith('.rar')) {
       let extracted = false;
+      const unrarMod = getUnrarMod();
       if (unrarMod) {
         try {
           const extractor = await unrarMod.createExtractorFromFile({ filepath: archivePath, targetPath: dest, password: pass });
@@ -3170,6 +3299,7 @@ app.post('/api/files/archive/extract-entries', async (req: Request, res: Respons
     } else if (lower.endsWith('.zip')) {
       if (!pass) {
         try {
+          const AdmZip = getAdmZip();
           const zip = new AdmZip(archivePath);
           for (const entryName of entries) {
             const entry = zip.getEntry(entryName);
@@ -3232,6 +3362,7 @@ app.post('/api/files/archive/add-files', tempUpload.any() as any, async (req: Re
       await run7za(['a', archivePath, ...relativeNames], { cwd: tempAddDir });
       try { await fsPromises.rm(tempAddDir, { recursive: true, force: true }); } catch {}
     } else if (lower.endsWith('.zip')) {
+      const AdmZip = getAdmZip();
       const zip = new AdmZip(archivePath);
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
@@ -3309,6 +3440,7 @@ app.post('/api/files/archive/delete-entries', async (req: Request, res: Response
       await run7za(['d', archivePath, ...entries]);
       res.json({ success: true, message: `${entries.length} مورد با موفقیت از آرشیو 7-Zip حذف شد` });
     } else if (lower.endsWith('.zip')) {
+      const AdmZip = getAdmZip();
       const zip = new AdmZip(archivePath);
       for (const entryName of entries) {
         const entry = zip.getEntry(entryName);
@@ -3381,6 +3513,7 @@ app.post('/api/files/archive/rename-entry', async (req: Request, res: Response) 
       await run7za(['rn', archivePath, oldEntryName, trimmedNew]);
       return res.json({ success: true, message: 'تغییر نام در آرشیو 7-Zip با موفقیت انجام شد' });
     } else if (lower.endsWith('.zip')) {
+      const AdmZip = getAdmZip();
       const zip = new AdmZip(archivePath);
       const entry = zip.getEntry(oldEntryName);
       
@@ -3492,7 +3625,22 @@ app.get('/api/processes/list', async (req: Request, res: Response) => {
     // Fallback if ps command fails
   }
 
-  const tasksList = Array.from(backgroundTasks.values()).map(item => item.task);
+  const tasksList = Array.from(backgroundTasks.values()).map(({ task }) => ({
+    ...task,
+    logs: [],
+    logsCount: task.totalLogCount ?? task.logs.length
+  }));
+
+  const etagSeed = tasksList.map((t) => `${t.id}:${t.status}:${t.pid || 0}:${t.logsCount}`).join('|') + `|os:${osProcesses.map((p) => `${p.pid}:${p.cpu}`).join(',')}`;
+  let hash = 0;
+  for (let i = 0; i < etagSeed.length; i++) {
+    hash = ((hash << 5) - hash + etagSeed.charCodeAt(i)) | 0;
+  }
+  const etag = `W/"proc-${hash}"`;
+  if (req.headers['if-none-match'] === etag) {
+    return res.status(304).end();
+  }
+  res.setHeader('ETag', etag);
 
   res.json({
     backgroundTasks: tasksList,
@@ -3745,6 +3893,7 @@ async function downloadGithubZipArchive(rawGithubUrl: string, workDir: string, l
     fs.mkdirSync(workDir, { recursive: true });
 
     // Extract zip using adm-zip (safe, no shell interpolation)
+    const AdmZip = getAdmZip();
     const admZip = new AdmZip(tmpZipPath);
     admZip.extractAllTo(tmpExtractDir, true);
 
@@ -3887,14 +4036,12 @@ function attachBackgroundTaskListeners(
 ) {
   child.stdout?.on('data', (data) => {
     const line = data.toString();
-    taskData.logs.push(line);
-    if (taskData.logs.length > 500) taskData.logs.shift();
+    appendTaskLog(taskData, line, 500);
   });
 
   child.stderr?.on('data', (data) => {
     const line = `[STDERR] ${data.toString()}`;
-    taskData.logs.push(line);
-    if (taskData.logs.length > 500) taskData.logs.shift();
+    appendTaskLog(taskData, line, 500);
   });
 
   child.on('close', async (code) => {
@@ -4390,12 +4537,36 @@ app.post('/api/processes/update', runMulter(tempUpload.any()), async (req: Reque
 
 app.get('/api/processes/:id/logs', (req: Request, res: Response) => {
   const taskId = req.params.id;
-  if (backgroundTasks.has(taskId)) {
-    const item = backgroundTasks.get(taskId);
-    res.json({ logs: item?.task.logs || [] });
-  } else {
-    res.status(404).json({ error: 'Task not found' });
+  if (!backgroundTasks.has(taskId)) {
+    return res.status(404).json({ error: 'Task not found' });
   }
+  const item = backgroundTasks.get(taskId);
+  const logs = item?.task.logs || [];
+  const total = typeof item?.task.totalLogCount === 'number'
+    ? Math.max(item.task.totalLogCount, logs.length)
+    : logs.length;
+  const rawOffset = req.query.offset;
+
+  if (rawOffset === undefined || rawOffset === '') {
+    return res.json({ logs, nextOffset: total, reset: false });
+  }
+
+  const offset = parseInt(String(rawOffset), 10);
+  if (isNaN(offset) || offset <= 0) {
+    return res.json({ logs, nextOffset: total, reset: false });
+  }
+
+  if (offset >= total) {
+    return res.json({ logs: [], nextOffset: total, reset: false, unchanged: true });
+  }
+
+  const startOffset = total - logs.length;
+  if (offset < startOffset) {
+    return res.json({ logs, nextOffset: total, reset: true });
+  }
+
+  const delta = logs.slice(offset - startOffset);
+  return res.json({ logs: delta, nextOffset: total, reset: false });
 });
 
 // ---------------------- SYSTEM LOGS ----------------------
@@ -4591,6 +4762,7 @@ app.post('/api/telegram-bot/config', (req: Request, res: Response) => {
       cooldown_minutes: typeof cooldown_minutes === 'number' ? cooldown_minutes : 5
     };
     fs.writeFileSync(TELEGRAM_CONFIG_PATH, JSON.stringify(configData, null, 2), 'utf-8');
+    invalidateTelegramConfigCache();
     res.json({ success: true, message: 'تنظیمات با موفقیت ذخیره شد' });
   } catch (err: any) {
     res.status(500).json({ error: 'Failed to save config: ' + err.message });
@@ -4643,29 +4815,54 @@ app.post('/api/telegram-bot/alerts/test', async (req: Request, res: Response) =>
   }
 });
 
-app.get('/api/telegram-bot/status', (req: Request, res: Response) => {
+let cachedTelegramConfigValid: { value: boolean; mtimeMs: number; checkedAt: number } = {
+  value: false,
+  mtimeMs: -1,
+  checkedAt: 0
+};
+
+function invalidateTelegramConfigCache() {
+  cachedTelegramConfigValid.checkedAt = 0;
+  cachedTelegramConfigValid.mtimeMs = -1;
+}
+
+function getTelegramConfigValidCached(): boolean {
+  const now = Date.now();
+  if (now - cachedTelegramConfigValid.checkedAt < 5000) {
+    return cachedTelegramConfigValid.value;
+  }
+  let valid = false;
+  let mtimeMs = -1;
+  try {
+    const stat = fs.statSync(TELEGRAM_CONFIG_PATH);
+    mtimeMs = stat.mtimeMs;
+    if (mtimeMs === cachedTelegramConfigValid.mtimeMs && cachedTelegramConfigValid.checkedAt > 0) {
+      cachedTelegramConfigValid.checkedAt = now;
+      return cachedTelegramConfigValid.value;
+    }
+    const cfg = JSON.parse(fs.readFileSync(TELEGRAM_CONFIG_PATH, 'utf-8'));
+    valid = Boolean(cfg.bot_token && cfg.admin_user_id);
+  } catch {
+    valid = false;
+  }
+  cachedTelegramConfigValid = { value: valid, mtimeMs, checkedAt: now };
+  return valid;
+}
+
+function getTelegramBotStatusSnapshot(includeLogs = true) {
   const item = backgroundTasks.get('telegram_bot_process');
   const isRunning = item ? item.task.status === 'running' : false;
-
-  let logs: string[] = item?.task.logs || [];
-  
-  let configValid = false;
-  if (fs.existsSync(TELEGRAM_CONFIG_PATH)) {
-    try {
-      const cfg = JSON.parse(fs.readFileSync(TELEGRAM_CONFIG_PATH, 'utf-8'));
-      if (cfg.bot_token && cfg.admin_user_id) {
-        configValid = true;
-      }
-    } catch {}
-  }
-
-  res.json({
+  return {
     isRunning,
     pid: item?.task.pid,
     startedAt: item?.task.startedAt,
-    logs,
-    configValid
-  });
+    logs: includeLogs ? (item?.task.logs || []) : [],
+    configValid: getTelegramConfigValidCached()
+  };
+}
+
+app.get('/api/telegram-bot/status', (req: Request, res: Response) => {
+  res.json(getTelegramBotStatusSnapshot(true));
 });
 
 app.post('/api/telegram-bot/start', async (req: Request, res: Response) => {
@@ -4714,21 +4911,19 @@ app.post('/api/telegram-bot/start', async (req: Request, res: Response) => {
 
     child.stdout?.on('data', (data) => {
       const line = data.toString();
-      taskData.logs.push(line);
-      if (taskData.logs.length > 500) taskData.logs.shift();
+      appendTaskLog(taskData, line, 500);
     });
 
     child.stderr?.on('data', (data) => {
       const line = `[ERR] ${data.toString()}`;
-      taskData.logs.push(line);
-      if (taskData.logs.length > 500) taskData.logs.shift();
+      appendTaskLog(taskData, line, 500);
     });
 
     child.on('close', (code) => {
       taskData.status = code === 0 ? 'completed' : 'failed';
       taskData.exitCode = code;
       taskData.completedAt = new Date().toISOString();
-      taskData.logs.push(`[${new Date().toLocaleTimeString()}] پردازش ربات تلگرام خاتمه یافت. (کد خروج: ${code})\n`);
+      appendTaskLog(taskData, `[${new Date().toLocaleTimeString()}] پردازش ربات تلگرام خاتمه یافت. (کد خروج: ${code})\n`, 500);
     });
 
     child.unref();
@@ -5212,33 +5407,12 @@ async function checkAndSendSystemAlerts() {
     const cooldownMs = (cfg.cooldown_minutes || 5) * 60 * 1000;
     const now = Date.now();
 
-    const containerRes = getContainerResourceMetrics();
-    const cpuPercent = await calculateCpuUsage(containerRes.cpuCores);
-    const ramPercent = containerRes.ramPercent;
-
-    let diskPercent = 0;
-    let diskUsedGB = 0;
-    let diskTotalGB = 0;
-    try {
-      let dfStr = '';
-      try {
-        const { stdout } = await execAsync("df -k . | tail -n 1");
-        dfStr = stdout;
-      } catch {
-        const { stdout } = await execAsync("df -k / | tail -n 1");
-        dfStr = stdout;
-      }
-      const parts = dfStr.trim().split(/\s+/);
-      if (parts.length >= 5) {
-        const totalKB = parseInt(parts[1], 10);
-        const usedKB = parseInt(parts[2], 10);
-        if (totalKB > 0) {
-          diskTotalGB = Math.round((totalKB / (1024 * 1024)) * 10) / 10;
-          diskUsedGB = Math.round((usedKB / (1024 * 1024)) * 10) / 10;
-          diskPercent = Math.min(100, Math.round((usedKB / totalKB) * 100));
-        }
-      }
-    } catch {}
+    const snapshot = await sampleSystemMetrics(false, false);
+    const cpuPercent = snapshot.cpuPercent;
+    const ramPercent = snapshot.ramPercent;
+    const diskPercent = snapshot.diskPercent;
+    const diskUsedGB = snapshot.diskUsedGB;
+    const diskTotalGB = snapshot.diskTotalGB;
 
     const cpuThreshold = cfg.cpu_threshold ?? 85;
     const ramThreshold = cfg.ram_threshold ?? 85;
@@ -5263,7 +5437,7 @@ async function checkAndSendSystemAlerts() {
       const msg = 
         `🚨 *هشدار مصرف بالای پردازنده (High CPU Alert)*\n\n` +
         `🔥 *میزان مصرف:* \`${cpuPercent}%\` (آستانه: \`${cpuThreshold}%\`)\n` +
-        `⚙️ *تعداد هسته:* \`${containerRes.cpuCores}\`\n` +
+        `⚙️ *تعداد هسته:* \`${snapshot.cpuCores}\`\n` +
         `💻 *سرور:* \`${os.hostname()}\`\n` +
         `⏰ *زمان:* \`${new Date().toLocaleTimeString()}\``;
       await sendMsg(msg);
@@ -5274,7 +5448,7 @@ async function checkAndSendSystemAlerts() {
       lastRamAlertTime = now;
       const msg = 
         `🚨 *هشدار پر شدن حافظه موقت (High RAM Alert)*\n\n` +
-        `💾 *میزان مصرف:* \`${ramPercent}%\` (\`${containerRes.ramUsedMB} MB / ${containerRes.ramTotalMB} MB\`)\n` +
+        `💾 *میزان مصرف:* \`${ramPercent}%\` (\`${snapshot.ramUsedMB} MB / ${snapshot.ramTotalMB} MB\`)\n` +
         `⚠️ *آستانه تعیین‌شده:* \`${ramThreshold}%\`\n` +
         `💻 *سرور:* \`${os.hostname()}\`\n` +
         `⏰ *زمان:* \`${new Date().toLocaleTimeString()}\``;
@@ -5753,8 +5927,8 @@ const poTokenState: PoTokenServiceState = {
 function addPoTokenLog(msg: string) {
   const line = `[${new Date().toLocaleTimeString()}] ${msg.trim()}`;
   poTokenState.logs.push(line);
-  if (poTokenState.logs.length > 250) {
-    poTokenState.logs.shift();
+  if (poTokenState.logs.length > 300) {
+    poTokenState.logs.splice(0, poTokenState.logs.length - 250);
   }
 }
 
@@ -6581,6 +6755,12 @@ app.get('/api/youtube/vpn-status', async (req: Request, res: Response) => {
   });
 });
 
+// TTL cache + singleflight deduplication for YouTube video info
+const YT_INFO_CACHE_TTL_MS = 5 * 60 * 1000;
+const YT_INFO_CACHE_MAX = 50;
+const ytInfoCache = new Map<string, { details: YouTubeVideoDetails; engine: string; vpnUsed: boolean; expiresAt: number }>();
+const ytInfoInFlight = new Map<string, Promise<{ details: YouTubeVideoDetails; engine: string; vpnUsed: boolean }>>();
+
 // POST /api/youtube/info - Extract full video info, thumbnail, qualities with selectable engine
 app.post('/api/youtube/info', async (req: Request, res: Response) => {
   try {
@@ -6596,47 +6776,75 @@ app.post('/api/youtube/info', async (req: Request, res: Response) => {
     }
 
     const vpn = await getVpnProxyConfig();
-    const poPort = poTokenState.isRunning ? String(poTokenState.port) : '';
-    const vpnEnv = vpn.isRunning ? {
-      HTTP_PROXY: vpn.httpProxy,
-      HTTPS_PROXY: vpn.httpProxy,
-      ALL_PROXY: vpn.socksProxy,
-      http_proxy: vpn.httpProxy,
-      https_proxy: vpn.httpProxy,
-      all_proxy: vpn.socksProxy
-    } : {};
+    const reqEngine = engine === 'pytubefix' ? 'pytubefix' : 'ytdlp';
+    const cacheKey = `${reqEngine}:${vpn.isRunning ? '1' : '0'}:${trimmedUrl}`;
 
-    let details: YouTubeVideoDetails | null = null;
-    let usedEngine = engine === 'pytubefix' ? 'pytubefix' : 'ytdlp';
-
-    if (engine === 'pytubefix') {
-      try {
-        details = await getPytubefixVideoDetails(trimmedUrl, poPort, vpn, vpnEnv);
-      } catch (ptErr: any) {
-        console.warn('[YouTube Info] pytubefix failed, trying yt-dlp fallback:', ptErr?.message);
-        try {
-          details = await getYtDlpVideoDetails(trimmedUrl, poPort, vpn, vpnEnv);
-          usedEngine = 'ytdlp';
-        } catch (ytdlpErr: any) {
-          throw new Error(`pytubefix: ${ptErr?.message || 'failed'}; yt-dlp: ${ytdlpErr?.message || 'failed'}`);
-        }
-      }
-    } else {
-      // Default: yt-dlp first
-      try {
-        details = await getYtDlpVideoDetails(trimmedUrl, poPort, vpn, vpnEnv);
-      } catch (ytdlpErr: any) {
-        console.warn('[YouTube Info] yt-dlp failed, trying pytubefix fallback:', ytdlpErr?.message);
-        try {
-          details = await getPytubefixVideoDetails(trimmedUrl, poPort, vpn, vpnEnv);
-          usedEngine = 'pytubefix';
-        } catch (ptErr: any) {
-          throw new Error(`yt-dlp: ${ytdlpErr?.message || 'failed'}; pytubefix: ${ptErr?.message || 'failed'}`);
-        }
-      }
+    const cached = ytInfoCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return res.json({ success: true, details: cached.details, engine: cached.engine, vpnUsed: cached.vpnUsed, cached: true });
     }
 
-    res.json({ success: true, details, engine: usedEngine, vpnUsed: vpn.isRunning });
+    let pending = ytInfoInFlight.get(cacheKey);
+    if (!pending) {
+      pending = (async () => {
+        const poPort = poTokenState.isRunning ? String(poTokenState.port) : '';
+        const vpnEnv = vpn.isRunning ? {
+          HTTP_PROXY: vpn.httpProxy,
+          HTTPS_PROXY: vpn.httpProxy,
+          ALL_PROXY: vpn.socksProxy,
+          http_proxy: vpn.httpProxy,
+          https_proxy: vpn.httpProxy,
+          all_proxy: vpn.socksProxy
+        } : {};
+
+        let details: YouTubeVideoDetails | null = null;
+        let usedEngine = reqEngine;
+
+        if (reqEngine === 'pytubefix') {
+          try {
+            details = await getPytubefixVideoDetails(trimmedUrl, poPort, vpn, vpnEnv);
+          } catch (ptErr: any) {
+            console.warn('[YouTube Info] pytubefix failed, trying yt-dlp fallback:', ptErr?.message);
+            try {
+              details = await getYtDlpVideoDetails(trimmedUrl, poPort, vpn, vpnEnv);
+              usedEngine = 'ytdlp';
+            } catch (ytdlpErr: any) {
+              throw new Error(`pytubefix: ${ptErr?.message || 'failed'}; yt-dlp: ${ytdlpErr?.message || 'failed'}`);
+            }
+          }
+        } else {
+          try {
+            details = await getYtDlpVideoDetails(trimmedUrl, poPort, vpn, vpnEnv);
+          } catch (ytdlpErr: any) {
+            console.warn('[YouTube Info] yt-dlp failed, trying pytubefix fallback:', ytdlpErr?.message);
+            try {
+              details = await getPytubefixVideoDetails(trimmedUrl, poPort, vpn, vpnEnv);
+              usedEngine = 'pytubefix';
+            } catch (ptErr: any) {
+              throw new Error(`yt-dlp: ${ytdlpErr?.message || 'failed'}; pytubefix: ${ptErr?.message || 'failed'}`);
+            }
+          }
+        }
+
+        const result = { details, engine: usedEngine, vpnUsed: vpn.isRunning };
+        if (ytInfoCache.size >= YT_INFO_CACHE_MAX) {
+          const oldestKey = ytInfoCache.keys().next().value;
+          if (oldestKey) ytInfoCache.delete(oldestKey);
+        }
+        ytInfoCache.set(cacheKey, { ...result, expiresAt: Date.now() + YT_INFO_CACHE_TTL_MS });
+        return result;
+      })();
+
+      ytInfoInFlight.set(cacheKey, pending);
+      pending.finally(() => {
+        if (ytInfoInFlight.get(cacheKey) === pending) {
+          ytInfoInFlight.delete(cacheKey);
+        }
+      });
+    }
+
+    const result = await pending;
+    res.json({ success: true, details: result.details, engine: result.engine, vpnUsed: result.vpnUsed });
   } catch (err: any) {
     console.error('YouTube info extraction error:', err);
     res.status(500).json({
@@ -8342,6 +8550,173 @@ app.get('/api/instagram/media-proxy', async (req: Request, res: Response) => {
   }
 });
 
+// ---------------------- SHARED LIVE EVENTS SSE STREAM ----------------------
+interface SseClientEntry {
+  res: Response;
+  lastMetricsTs: number;
+  lastBotStr: string;
+  lastVpnStr: string;
+  lastYtStr: string;
+}
+
+const sseClients = new Set<SseClientEntry>();
+let sharedEventsTimer: ReturnType<typeof setInterval> | null = null;
+let sharedKeepaliveTimer: ReturnType<typeof setInterval> | null = null;
+let sharedEventsTickInFlight = false;
+
+async function buildLiveEventSlices() {
+  const [snapshot, vpnStatus, vpnProxy] = await Promise.all([
+    sampleSystemMetrics(false, false),
+    getCachedVpnStatus().catch(() => null),
+    getVpnProxyConfig().catch(() => ({ isRunning: false, httpProxy: '', socksProxy: '' }))
+  ]);
+
+  const botStatus = getTelegramBotStatusSnapshot(false);
+
+  let potHealthy = false;
+  if (poTokenState.desiredRunning && poTokenState.isRunning) {
+    potHealthy = await pingPoTokenServer().catch(() => false);
+  }
+  const potStatus = {
+    isRunning: Boolean(poTokenState.desiredRunning && potHealthy),
+    desiredRunning: poTokenState.desiredRunning,
+    port: poTokenState.port,
+    pid: poTokenState.pid,
+    startedAt: poTokenState.startedAt,
+    lastPingSuccess: potHealthy,
+    lastPingTime: poTokenState.lastPingTime,
+    restartCount: poTokenState.restartCount,
+    logs: poTokenState.logs.slice(-50)
+  };
+  const ytVpnStatus = {
+    vpnActive: vpnProxy.isRunning,
+    httpProxy: vpnProxy.httpProxy,
+    socksProxy: vpnProxy.socksProxy,
+    potRunning: poTokenState.isRunning,
+    potPort: poTokenState.port
+  };
+  const jobs = Array.from(youtubeDownloadJobs.values())
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .slice(0, 30);
+
+  return {
+    metrics: snapshot,
+    botStatus,
+    vpnStatus,
+    youtubeState: { vpnStatus: ytVpnStatus, potStatus, jobs }
+  };
+}
+
+function writeSseEvent(res: Response, eventName: string, data: any) {
+  if (res.writableEnded) return;
+  res.write(`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`);
+}
+
+function ensureSharedEventsLoop() {
+  if (sharedEventsTimer) return;
+  sharedEventsTimer = setInterval(async () => {
+    if (sseClients.size === 0) {
+      stopSharedEventsLoop();
+      return;
+    }
+    if (sharedEventsTickInFlight) return;
+    sharedEventsTickInFlight = true;
+    try {
+      const slices = await buildLiveEventSlices();
+      const botStr = JSON.stringify(slices.botStatus);
+      const vpnStr = JSON.stringify(slices.vpnStatus);
+      const ytStr = JSON.stringify(slices.youtubeState);
+
+      for (const client of sseClients) {
+        if (client.res.writableEnded) {
+          sseClients.delete(client);
+          continue;
+        }
+        if (slices.metrics.timestamp !== client.lastMetricsTs) {
+          client.lastMetricsTs = slices.metrics.timestamp;
+          writeSseEvent(client.res, 'metrics', { current: slices.metrics });
+        }
+        if (botStr !== client.lastBotStr) {
+          client.lastBotStr = botStr;
+          writeSseEvent(client.res, 'botStatus', slices.botStatus);
+        }
+        if (vpnStr !== client.lastVpnStr) {
+          client.lastVpnStr = vpnStr;
+          writeSseEvent(client.res, 'vpnStatus', slices.vpnStatus);
+        }
+        if (ytStr !== client.lastYtStr) {
+          client.lastYtStr = ytStr;
+          writeSseEvent(client.res, 'youtubeState', slices.youtubeState);
+        }
+      }
+    } catch {
+      // silent tick retry
+    } finally {
+      sharedEventsTickInFlight = false;
+    }
+  }, 4000);
+
+  sharedKeepaliveTimer = setInterval(() => {
+    for (const client of sseClients) {
+      if (!client.res.writableEnded) {
+        client.res.write(': keepalive\n\n');
+      }
+    }
+  }, 25_000);
+}
+
+function stopSharedEventsLoop() {
+  if (sharedEventsTimer) {
+    clearInterval(sharedEventsTimer);
+    sharedEventsTimer = null;
+  }
+  if (sharedKeepaliveTimer) {
+    clearInterval(sharedKeepaliveTimer);
+    sharedKeepaliveTimer = null;
+  }
+}
+
+app.get('/api/events', async (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  const client: SseClientEntry = {
+    res,
+    lastMetricsTs: 0,
+    lastBotStr: '',
+    lastVpnStr: '',
+    lastYtStr: ''
+  };
+  sseClients.add(client);
+  ensureSharedEventsLoop();
+
+  req.on('close', () => {
+    sseClients.delete(client);
+    if (sseClients.size === 0) {
+      stopSharedEventsLoop();
+    }
+  });
+
+  try {
+    const slices = await buildLiveEventSlices();
+    if (!res.writableEnded) {
+      client.lastMetricsTs = slices.metrics.timestamp;
+      client.lastBotStr = JSON.stringify(slices.botStatus);
+      client.lastVpnStr = JSON.stringify(slices.vpnStatus);
+      client.lastYtStr = JSON.stringify(slices.youtubeState);
+      writeSseEvent(res, 'snapshot', {
+        metrics: { current: slices.metrics, history: metricsHistory },
+        botStatus: slices.botStatus,
+        vpnStatus: slices.vpnStatus,
+        youtubeState: slices.youtubeState
+      });
+    }
+  } catch {}
+});
+
 // 404 Handler for /api routes to prevent falling through to Vite SPA index.html
 app.use('/api/*', (req: Request, res: Response) => {
   res.status(404).json({ error: `API endpoint ${req.originalUrl} not found` });
@@ -8421,6 +8796,7 @@ async function ensurePrerequisitesOnBoot() {
 
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa'
@@ -8428,8 +8804,21 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
+    const assetsDir = path.join(distPath, 'assets');
+    app.use(express.static(distPath, {
+      index: false,
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith('.html')) {
+          res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        } else if (filePath.startsWith(assetsDir + path.sep)) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        } else {
+          res.setHeader('Cache-Control', 'public, max-age=86400');
+        }
+      }
+    }));
     app.get('*all', (req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }

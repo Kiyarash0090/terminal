@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { Language, SystemMetrics, RailwayInfo } from '../types';
 import { useAppActiveState } from '../hooks/useAppActiveState';
+import { subscribeLiveChannel } from '../utils/liveEvents';
 
 interface FooterResourceMonitorProps {
   token: string | null;
@@ -53,6 +54,12 @@ export const FooterResourceMonitor: React.FC<FooterResourceMonitorProps> = ({ to
 
   const popoverRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLDivElement>(null);
+  const metricsAbortRef = useRef<AbortController | null>(null);
+  const metricsInFlightRef = useRef(false);
+  const metricsEtagRef = useRef<string | null>(null);
+  const lastMetricTsRef = useRef<number>(0);
+  const railwayAbortRef = useRef<AbortController | null>(null);
+  const railwayInFlightRef = useRef(false);
 
   // Auto-open on login if Railway token was just provided, and listen for navbar trigger
   useEffect(() => {
@@ -91,13 +98,21 @@ export const FooterResourceMonitor: React.FC<FooterResourceMonitorProps> = ({ to
   const fetchRailwayInfo = useCallback(
     async (forceRefresh = false) => {
       if (!token) return;
+      if (!forceRefresh && railwayInFlightRef.current) return;
+      if (forceRefresh && railwayAbortRef.current) {
+        railwayAbortRef.current.abort();
+      }
+      const controller = new AbortController();
+      railwayAbortRef.current = controller;
+      railwayInFlightRef.current = true;
       if (forceRefresh) setRailwayLoading(true);
       try {
         const res = await fetch(`/api/railway/info${forceRefresh ? '?refresh=1' : ''}`, {
           headers: {
             'x-auth-token': token,
             'Accept': 'application/json'
-          }
+          },
+          signal: controller.signal
         });
         if (res.ok) {
           const data = await res.json();
@@ -106,35 +121,70 @@ export const FooterResourceMonitor: React.FC<FooterResourceMonitorProps> = ({ to
           setRailwayError(data.error || null);
         }
       } catch (err: any) {
-        setRailwayError(err.message || 'خطا در ارتباط با Railway');
+        if (err?.name !== 'AbortError') {
+          setRailwayError(err.message || 'خطا در ارتباط با Railway');
+        }
       } finally {
+        if (railwayAbortRef.current === controller) {
+          railwayInFlightRef.current = false;
+        }
         if (forceRefresh) setRailwayLoading(false);
       }
     },
     [token]
   );
 
-  // Fetch live metrics from /api/metrics/live
+  // Fetch live metrics from /api/metrics/live (supports delta history, ETag, AbortController)
   const fetchMetrics = useCallback(
     async (isManual = false) => {
       if (!token) return;
+      if (!isManual && metricsInFlightRef.current) return;
+      if (isManual && metricsAbortRef.current) {
+        metricsAbortRef.current.abort();
+      }
+      const controller = new AbortController();
+      metricsAbortRef.current = controller;
+      metricsInFlightRef.current = true;
       if (isManual) setRefreshing(true);
 
       try {
-        const res = await fetch(`/api/metrics/live${isManual ? '?refreshRailway=1' : ''}`, {
-          headers: {
-            'x-auth-token': token,
-            'Accept': 'application/json'
-          }
+        const params = new URLSearchParams();
+        if (isManual) params.set('refreshRailway', '1');
+        if (lastMetricTsRef.current > 0) params.set('since', String(lastMetricTsRef.current));
+        const qs = params.toString();
+
+        const headers: Record<string, string> = {
+          'x-auth-token': token,
+          'Accept': 'application/json'
+        };
+        if (!isManual && metricsEtagRef.current) {
+          headers['If-None-Match'] = metricsEtagRef.current;
+        }
+
+        const res = await fetch(`/api/metrics/live${qs ? `?${qs}` : ''}`, {
+          headers,
+          signal: controller.signal
         });
+
+        if (res.status === 304) {
+          setLastUpdated(new Date());
+          setError(null);
+          return;
+        }
 
         if (!res.ok) {
           throw new Error(`HTTP ${res.status}`);
         }
 
+        const etag = res.headers.get('etag');
+        if (etag) metricsEtagRef.current = etag;
+
         const data = await res.json();
         if (data && data.current) {
           setMetrics(data.current);
+          if (typeof data.current.timestamp === 'number') {
+            lastMetricTsRef.current = data.current.timestamp;
+          }
           if (typeof data.current.railwayConfigured === 'boolean') {
             setRailwayConfigured(data.current.railwayConfigured);
           }
@@ -144,15 +194,28 @@ export const FooterResourceMonitor: React.FC<FooterResourceMonitorProps> = ({ to
           if (data.current.railwayError !== undefined) {
             setRailwayError(data.current.railwayError);
           }
-          if (Array.isArray(data.history)) {
-            setHistory(data.history);
+          if (Array.isArray(data.history) && data.history.length > 0) {
+            if (data.historyMode === 'delta') {
+              setHistory((prev) => {
+                const lastPrevTs = prev.length > 0 ? prev[prev.length - 1].timestamp : 0;
+                const newer = data.history.filter((pt: SystemMetrics) => pt.timestamp > lastPrevTs);
+                return newer.length > 0 ? [...prev, ...newer].slice(-30) : prev;
+              });
+            } else {
+              setHistory(data.history.slice(-30));
+            }
           }
           setLastUpdated(new Date());
           setError(null);
         }
       } catch (err: any) {
-        setError(err.message || 'Failed to fetch metrics');
+        if (err?.name !== 'AbortError') {
+          setError(err.message || 'Failed to fetch metrics');
+        }
       } finally {
+        if (metricsAbortRef.current === controller) {
+          metricsInFlightRef.current = false;
+        }
         setLoading(false);
         if (isManual) {
           setTimeout(() => setRefreshing(false), 500);
@@ -222,23 +285,55 @@ export const FooterResourceMonitor: React.FC<FooterResourceMonitorProps> = ({ to
     setTimeout(() => setCopiedRailway(false), 2000);
   };
 
-  // Initial load
+  // Initial Railway info load & cleanup on unmount
   useEffect(() => {
-    setLoading(true);
-    fetchMetrics(false);
     fetchRailwayInfo(false);
-  }, [fetchMetrics, fetchRailwayInfo]);
+    return () => {
+      metricsAbortRef.current?.abort();
+      railwayAbortRef.current?.abort();
+    };
+  }, [fetchRailwayInfo]);
 
-  // Polling interval with sleep/idle detection support
+  // Shared SSE stream for metrics (when not paused & not sleeping)
   useEffect(() => {
-    if (intervalSec <= 0 || isSleeping) return;
+    if (!token) return;
+    const paused = intervalSec <= 0 || isSleeping;
+    if (!paused && !metrics) {
+      setLoading(true);
+    }
+    return subscribeLiveChannel('metrics', token, paused, (payload) => {
+      if (payload?.current) {
+        setMetrics(payload.current);
+        if (typeof payload.current.timestamp === 'number') {
+          lastMetricTsRef.current = payload.current.timestamp;
+        }
+        if (typeof payload.current.railwayConfigured === 'boolean') {
+          setRailwayConfigured(payload.current.railwayConfigured);
+        }
+        if (payload.current.railwayInfo !== undefined) {
+          setRailwayInfo(payload.current.railwayInfo);
+        }
+        if (payload.current.railwayError !== undefined) {
+          setRailwayError(payload.current.railwayError);
+        }
+        if (Array.isArray(payload.history)) {
+          setHistory(payload.history.slice(-30));
+        }
+        setLastUpdated(new Date());
+        setLoading(false);
+        setError(null);
+      }
+    });
+  }, [token, intervalSec, isSleeping]);
 
+  // Optional 2s high-frequency fallback poll only when user explicitly selects 2s refresh
+  useEffect(() => {
+    if (!token || intervalSec !== 2 || isSleeping) return;
     const interval = setInterval(() => {
       fetchMetrics(false);
-    }, intervalSec * 1000);
-
+    }, 2000);
     return () => clearInterval(interval);
-  }, [fetchMetrics, intervalSec, isSleeping]);
+  }, [token, fetchMetrics, intervalSec, isSleeping]);
 
   // Format uptime
   const formatUptime = (totalSeconds: number | undefined): string => {
