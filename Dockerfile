@@ -82,7 +82,10 @@ RUN if [ -f "telegram_bot/proxychains.conf" ]; then \
 
 # Clone and install bgutil-ytdlp-pot-provider plugin and server to /opt/bgutil
 RUN git clone --depth 1 https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git /opt/bgutil \
-    && if [ -d "/opt/bgutil/server" ]; then cd /opt/bgutil/server && npm install && (npx tsc || true); fi \
+    && cd /opt/bgutil/server \
+    && (npm ci --no-audit --no-fund || npm install --no-audit --no-fund) \
+    && npx tsc \
+    && test -f /opt/bgutil/server/build/main.js \
     && (pip3 install --no-cache-dir --break-system-packages --prefer-binary bgutil-ytdlp-pot-provider yt-dlp || true) \
     && mkdir -p /root/.yt-dlp/plugins /root/yt-dlp-plugins /root/.config/yt-dlp /etc \
     && echo '--extractor-args "youtubepot:provider=http://127.0.0.1:4416"' > /etc/yt-dlp.conf \

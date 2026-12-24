@@ -11,17 +11,39 @@ POT_LOG_FILE="${POT_LOG_FILE:-/opt/bgutil/server/pot.log}"
 
 # 1. Start YouTube POT Provider server (bgutil) in background
 if [ -d "/opt/bgutil/server" ]; then
-  echo "[entrypoint] Starting YouTube POT Provider server on port ${POT_PORT}..."
-  cd /opt/bgutil/server
-  PORT="${POT_PORT}" node dist/index.js > "$POT_LOG_FILE" 2>&1 &
-  POT_PID=$!
-  cd /app
-  sleep 0.5
-  if kill -0 "$POT_PID" 2>/dev/null; then
-    echo "[entrypoint] YouTube POT Provider server started (PID: ${POT_PID})."
+  POT_SCRIPT=""
+  if [ -f "/opt/bgutil/server/build/main.js" ]; then
+    POT_SCRIPT="build/main.js"
+  elif [ -f "/opt/bgutil/server/dist/index.js" ]; then
+    POT_SCRIPT="dist/index.js"
+  elif [ -f "/opt/bgutil/server/package.json" ]; then
+    echo "[entrypoint] Building YouTube POT Provider server..."
+    (cd /opt/bgutil/server && npm install --no-audit --no-fund && npx tsc) > "$POT_LOG_FILE" 2>&1 || true
+    if [ -f "/opt/bgutil/server/build/main.js" ]; then
+      POT_SCRIPT="build/main.js"
+    fi
+  fi
+
+  if [ -n "$POT_SCRIPT" ]; then
+    echo "[entrypoint] Starting YouTube POT Provider server on port ${POT_PORT}..."
+    cd /opt/bgutil/server
+    if [ "$POT_SCRIPT" = "build/main.js" ]; then
+      node "$POT_SCRIPT" --port "${POT_PORT}" --host "${POT_HOST:-127.0.0.1}" > "$POT_LOG_FILE" 2>&1 &
+    else
+      PORT="${POT_PORT}" node "$POT_SCRIPT" > "$POT_LOG_FILE" 2>&1 &
+    fi
+    POT_PID=$!
+    cd /app
+    sleep 1
+    if kill -0 "$POT_PID" 2>/dev/null; then
+      echo "[entrypoint] YouTube POT Provider server started (PID: ${POT_PID})."
+    else
+      echo "[entrypoint] Warning: YouTube POT Provider server exited early or not built. Log output:"
+      cat "$POT_LOG_FILE" || true
+    fi
   else
-    echo "[entrypoint] Warning: YouTube POT Provider server exited early or not built. Log output:"
-    cat "$POT_LOG_FILE" || true
+    echo "[entrypoint] Warning: YouTube POT Provider server build/main.js not found."
+    cat "$POT_LOG_FILE" 2>/dev/null || true
   fi
 fi
 
