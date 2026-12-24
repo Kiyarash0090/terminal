@@ -15,6 +15,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ lang, onLoginSuccess }) 
 
   const [isFirstRun, setIsFirstRun] = useState<boolean | null>(null);
   const [requiresSetupCode, setRequiresSetupCode] = useState<boolean>(false);
+  const [setupCodeSource, setSetupCodeSource] = useState<'env' | 'generated' | 'none'>('none');
   const [checkingStatus, setCheckingStatus] = useState<boolean>(true);
 
   // Form states
@@ -40,6 +41,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ lang, onLoginSuccess }) 
         if (data && typeof data.isFirstRun === 'boolean') {
           setIsFirstRun(data.isFirstRun);
           setRequiresSetupCode(Boolean(data.requiresSetupCode));
+          setSetupCodeSource(data.setupCodeSource || 'none');
           if (data.username) {
             setUsername(data.username);
           }
@@ -297,6 +299,13 @@ export const LoginModal: React.FC<LoginModalProps> = ({ lang, onLoginSuccess }) 
                     className="w-full pl-10 pr-4 py-2.5 rounded-2xl ios-glass-input text-sm font-mono text-neutral-900 dark:text-white outline-none"
                   />
                 </div>
+                {setupCodeSource === 'generated' && (
+                  <p className="text-[10.5px] text-amber-600/90 dark:text-amber-400/90 mt-1.5 leading-relaxed">
+                    {isFa
+                      ? 'متغیر SETUP_CODE تنظیم نشده است؛ کد یک‌بارمصرف چاپ‌شده در لاگ شروع سرور را وارد کنید.'
+                      : 'SETUP_CODE is not set; enter the one-time boot code printed in the server startup logs.'}
+                  </p>
+                )}
               </div>
             )}
 

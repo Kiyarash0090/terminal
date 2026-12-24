@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Bot, Save, Power, RefreshCw, Send, AlertCircle, CheckCircle2, ShieldAlert, Copy, Check, X, Server, Activity } from 'lucide-react';
 import { Language } from '../types';
 import { useAppActiveState } from '../hooks/useAppActiveState';
@@ -79,6 +79,11 @@ export const TelegramBotManager: React.FC<TelegramBotManagerProps> = ({ token, l
   const [apiHashInput, setApiHashInput] = useState('');
   const [message, setMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
 
+  const logOffsetRef = useRef<number>(0);
+  const statusEtagRef = useRef<string | null>(null);
+  const statusInFlightRef = useRef<boolean>(false);
+  const statusAbortRef = useRef<AbortController | null>(null);
+
   // Fetch bot config and status on mount, pause polling when isSleeping
   useEffect(() => {
     if (!token || isSleeping) return;
@@ -86,9 +91,13 @@ export const TelegramBotManager: React.FC<TelegramBotManagerProps> = ({ token, l
     fetchStatus();
     fetchLocalApiStatus();
 
-    // Poll status every 8 seconds for live logs when active
-    const interval = setInterval(fetchStatus, 8000);
-    return () => clearInterval(interval);
+    // Poll status every 8 seconds using cursor offset + ETag (delta logs only)
+    const interval = setInterval(() => fetchStatus(), 8000);
+    return () => {
+      clearInterval(interval);
+      statusAbortRef.current?.abort();
+      statusInFlightRef.current = false;
+    };
   }, [token, isSleeping]);
 
   const fetchLocalApiStatus = async () => {
@@ -293,26 +302,60 @@ export const TelegramBotManager: React.FC<TelegramBotManagerProps> = ({ token, l
     }
   };
 
-  const fetchStatus = async () => {
+  const fetchStatus = async (forceFull = false) => {
     if (!token) return;
+    if (!forceFull && statusInFlightRef.current) return;
+    if (forceFull && statusAbortRef.current) {
+      statusAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    statusAbortRef.current = controller;
+    statusInFlightRef.current = true;
     try {
-      const resp = await fetch('/api/telegram-bot/status', {
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
+      const offsetParam = forceFull ? 0 : logOffsetRef.current;
+      const headers: Record<string, string> = {
+        'Authorization': `Bearer ${token}`
+      };
+      if (!forceFull && statusEtagRef.current) {
+        headers['If-None-Match'] = statusEtagRef.current;
+      }
+      const resp = await fetch(`/api/telegram-bot/status?offset=${offsetParam}`, {
+        headers,
+        signal: controller.signal
       });
+      if (resp.status === 304) return;
       if (resp.ok && resp.headers.get('content-type')?.includes('application/json')) {
+        const etag = resp.headers.get('etag');
+        if (etag) statusEtagRef.current = etag;
         const data = await resp.json();
-        setStatus({
-          isRunning: data.isRunning,
-          pid: data.pid,
-          startedAt: data.startedAt,
-          logs: data.logs || [],
-          configValid: data.configValid
+        if (typeof data.nextOffset === 'number') {
+          logOffsetRef.current = data.nextOffset;
+        }
+        setStatus((prev) => {
+          const incoming = Array.isArray(data.logs) ? data.logs : [];
+          let nextLogs = prev.logs;
+          if (forceFull || data.reset || offsetParam === 0) {
+            nextLogs = incoming.slice(-500);
+          } else if (incoming.length > 0) {
+            nextLogs = [...prev.logs, ...incoming].slice(-500);
+          }
+          return {
+            isRunning: data.isRunning,
+            pid: data.pid,
+            startedAt: data.startedAt,
+            logs: nextLogs,
+            configValid: data.configValid
+          };
         });
       }
-    } catch (err) {
-      console.error('Failed to fetch bot status:', err);
+    } catch (err: any) {
+      if (err?.name !== 'AbortError') {
+        console.error('Failed to fetch bot status:', err);
+      }
+    } finally {
+      if (statusAbortRef.current === controller) {
+        statusInFlightRef.current = false;
+      }
     }
   };
 

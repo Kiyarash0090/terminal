@@ -10,19 +10,25 @@ import cors from 'cors';
 import compression from 'compression';
 import multer from 'multer';
 import { createRequire } from 'module';
+import crypto from 'crypto';
 import {
-  hashPassword,
-  verifyPassword,
+  hashPasswordAsync,
+  verifyPasswordAsync,
   isScryptHash,
   timingSafeEqualString,
   generateSessionToken,
   isSessionTokenValid,
+  isSessionTokenInList,
+  addSessionRecord,
+  revokeSessionToken,
+  pruneExpiredSessions,
+  type SessionRecord,
   createRateLimiter,
   runTar,
   gunzipToFile,
   gzipFromFile,
   resolveSafeChildPath,
-  isSafeExternalHttpUrl,
+  resolveAndValidateExternalHttpUrl,
   sanitizeDownloadFilename
 } from './server/security.ts';
 // Use native require if available, otherwise create it (fallback to path.join for bundled environments)
@@ -267,12 +273,22 @@ const rateLimiter = createRateLimiter({
     req.path === '/auth/initial-setup'
 });
 
-// Strict rate limiter for login and initial setup to block brute-force guessing
+// Strict rate limiter for failed login and initial setup attempts (successful requests are refunded)
 const authRateLimiter = createRateLimiter({
   windowMs: 15 * 60_000, // 15 minutes
   max: 10,
   keyPrefix: 'auth',
+  skipSuccessfulRequests: true,
   message: 'تلاش‌های ناموفق ورود بیش از حد مجاز است. لطفاً ۱۵ دقیقه دیگر تلاش کنید.'
+});
+
+// Separate limiter for authenticated credential changes (does not share bucket with login)
+const changeCredentialsLimiter = createRateLimiter({
+  windowMs: 15 * 60_000,
+  max: 20,
+  keyPrefix: 'cred-change',
+  skipSuccessfulRequests: true,
+  message: 'تلاش‌های ناموفق تغییر اطلاعات امنیتی بیش از حد مجاز است. لطفاً کمی بعد تلاش کنید.'
 });
 
 app.use('/api', rateLimiter);
@@ -369,18 +385,42 @@ const CONFIG_FILE = path.join(process.cwd(), '.serverdash_config.json');
 interface ServerConfig {
   username: string;
   passwordHash: string; // scrypt$<salt>$<hash> (legacy plaintext auto-upgraded on login)
-  authToken: string;
+  authToken?: string;
   authTokenExpiresAt?: number;
+  sessions?: SessionRecord[]; // SHA-256 hashed per-device sessions with expiry
   isConfigured?: boolean;
   mustChangePassword?: boolean;
   railwayApiToken?: string;
 }
 
+// One-time setup code generated at boot when SETUP_CODE env is not configured
+const EPHEMERAL_SETUP_CODE = crypto.randomBytes(12).toString('base64url');
+function getEffectiveSetupCode(): { code: string; source: 'env' | 'generated' | 'none' } {
+  const envCode = (process.env.SETUP_CODE || '').trim();
+  if (envCode.length > 0) return { code: envCode, source: 'env' };
+  const allowOpen = process.env.ALLOW_OPEN_SETUP === '1' || process.env.ALLOW_OPEN_SETUP === 'true';
+  if (allowOpen) return { code: '', source: 'none' };
+  return { code: EPHEMERAL_SETUP_CODE, source: 'generated' };
+}
+
+function enforceConfigFileMode() {
+  try {
+    if (fs.existsSync(CONFIG_FILE)) {
+      const mode = fs.statSync(CONFIG_FILE).mode & 0o777;
+      if (mode !== 0o600) {
+        fs.chmodSync(CONFIG_FILE, 0o600);
+      }
+    }
+  } catch {}
+}
+
 function loadConfig(): ServerConfig {
   if (fs.existsSync(CONFIG_FILE)) {
+    enforceConfigFileMode();
     try {
       const data = fs.readFileSync(CONFIG_FILE, 'utf-8');
       const parsed = JSON.parse(data);
+      parsed.sessions = pruneExpiredSessions(parsed.sessions);
       // If config was saved with explicit isConfigured: true and non-empty password
       if (typeof parsed.isConfigured === 'boolean') {
         return parsed;
@@ -400,10 +440,12 @@ function loadConfig(): ServerConfig {
     username: 'admin',
     passwordHash: '',
     authToken: '',
+    sessions: [],
     isConfigured: false
   };
   try {
     fs.writeFileSync(CONFIG_FILE, JSON.stringify(defaultConfig, null, 2), { mode: 0o600 });
+    enforceConfigFileMode();
   } catch (e) {
     console.error('Error writing config:', e);
   }
@@ -411,10 +453,34 @@ function loadConfig(): ServerConfig {
 }
 
 function saveConfig(cfg: ServerConfig) {
+  cfg.sessions = pruneExpiredSessions(cfg.sessions);
   fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg, null, 2), { mode: 0o600 });
+  enforceConfigFileMode();
 }
 
 let serverConfig = loadConfig();
+if (!serverConfig.isConfigured || !serverConfig.passwordHash) {
+  const setupInfo = getEffectiveSetupCode();
+  if (setupInfo.source === 'generated') {
+    console.log(`[ServerDash Security] First-run setup is locked. Set SETUP_CODE in env or use this one-time boot code: ${setupInfo.code}`);
+  }
+}
+
+function extractRequestToken(req: Request): string {
+  const authHeader = req.headers.authorization;
+  const tokenHeader = req.headers['x-auth-token'] as string | undefined;
+  const tokenQuery = req.query.token as string | undefined;
+  return authHeader ? authHeader.replace(/^Bearer\s+/i, '').trim() : (tokenHeader || tokenQuery || '').trim();
+}
+
+function isRequestTokenValid(token: string): boolean {
+  if (!token) return false;
+  if (isSessionTokenInList(token, serverConfig.sessions)) {
+    return true;
+  }
+  // Legacy single-token fallback ONLY if it has a valid, finite future expiry
+  return isSessionTokenValid(token, serverConfig.authToken, serverConfig.authTokenExpiresAt);
+}
 
 // Authentication Middleware
 function authMiddleware(req: Request, res: Response, next: NextFunction) {
@@ -426,13 +492,8 @@ function authMiddleware(req: Request, res: Response, next: NextFunction) {
   if (isAuthLogin || isAuthStatus || isInitialSetup || isHealth) {
     return next();
   }
-  const authHeader = req.headers.authorization;
-  const tokenHeader = req.headers['x-auth-token'] as string;
-  const tokenQuery = req.query.token as string;
-
-  const token = authHeader ? authHeader.replace(/^Bearer\s+/i, '') : (tokenHeader || tokenQuery);
-
-  if (isSessionTokenValid(token, serverConfig.authToken, serverConfig.authTokenExpiresAt)) {
+  const token = extractRequestToken(req);
+  if (isRequestTokenValid(token)) {
     return next();
   }
 
@@ -872,29 +933,34 @@ async function getRailwayInfo(forceRefresh = false): Promise<{ data: any | null;
 app.get('/api/auth/status', (req: Request, res: Response) => {
   serverConfig = loadConfig();
   const isReady = !!serverConfig.isConfigured && !!serverConfig.passwordHash;
-  const configuredSetupCode = (process.env.SETUP_CODE || '').trim();
+  const setupInfo = getEffectiveSetupCode();
   res.json({
     isConfigured: isReady,
     isFirstRun: !isReady,
-    requiresSetupCode: !isReady && configuredSetupCode.length > 0,
+    requiresSetupCode: !isReady && setupInfo.source !== 'none',
+    setupCodeSource: !isReady ? setupInfo.source : 'none',
     username: serverConfig.username || 'admin',
     hasRailwayToken: Boolean(getConfiguredRailwayToken())
   });
 });
 
-// Initial Setup & Master Password Creation Endpoint (First-Run only, protected by SETUP_CODE env when set)
-app.post('/api/auth/initial-setup', authRateLimiter, (req: Request, res: Response) => {
+// Initial Setup & Master Password Creation Endpoint (First-Run only, requires SETUP_CODE env or one-time boot code)
+app.post('/api/auth/initial-setup', authRateLimiter, async (req: Request, res: Response) => {
   serverConfig = loadConfig();
 
   if (serverConfig.isConfigured && serverConfig.passwordHash) {
     return res.status(400).json({ error: 'سیستم قبلاً راه‌اندازی شده است. لطفاً با نام کاربری و رمز عبور خود وارد شوید.' });
   }
 
-  const configuredSetupCode = (process.env.SETUP_CODE || '').trim();
-  if (configuredSetupCode.length > 0) {
+  const setupInfo = getEffectiveSetupCode();
+  if (setupInfo.source !== 'none') {
     const providedCode = typeof req.body?.setupCode === 'string' ? req.body.setupCode.trim() : '';
-    if (!providedCode || !timingSafeEqualString(providedCode, configuredSetupCode)) {
-      return res.status(403).json({ error: 'کد راه‌اندازی (SETUP_CODE) نامعتبر یا وارد نشده است.' });
+    if (!providedCode || !timingSafeEqualString(providedCode, setupInfo.code)) {
+      return res.status(403).json({
+        error: setupInfo.source === 'env'
+          ? 'کد راه‌اندازی (SETUP_CODE) نامعتبر یا وارد نشده است.'
+          : 'کد راه‌اندازی یک‌بارمصرف (چاپ‌شده در لاگ سرور) نامعتبر یا وارد نشده است.'
+      });
     }
   }
 
@@ -907,9 +973,14 @@ app.post('/api/auth/initial-setup', authRateLimiter, (req: Request, res: Respons
   const session = generateSessionToken();
 
   serverConfig.username = sanitizedUsername;
-  serverConfig.passwordHash = hashPassword(password);
-  serverConfig.authToken = session.token;
-  serverConfig.authTokenExpiresAt = session.expiresAt;
+  serverConfig.passwordHash = await hashPasswordAsync(password);
+  serverConfig.sessions = addSessionRecord([], {
+    tokenHash: session.tokenHash,
+    expiresAt: session.expiresAt,
+    createdAt: session.createdAt
+  });
+  serverConfig.authToken = '';
+  delete serverConfig.authTokenExpiresAt;
   serverConfig.isConfigured = true;
   delete serverConfig.mustChangePassword;
 
@@ -927,8 +998,8 @@ app.post('/api/auth/initial-setup', authRateLimiter, (req: Request, res: Respons
   res.json({
     success: true,
     message: 'راه‌اندازی اولیه و ایجاد حساب مدیر با موفقیت انجام شد',
-    token: serverConfig.authToken,
-    expiresAt: serverConfig.authTokenExpiresAt,
+    token: session.token,
+    expiresAt: session.expiresAt,
     user: {
       username: serverConfig.username,
       role: 'Administrator',
@@ -937,8 +1008,8 @@ app.post('/api/auth/initial-setup', authRateLimiter, (req: Request, res: Respons
   });
 });
 
-// Authentication Login Endpoint (strictly rate-limited, scrypt verification, rotating expiring tokens)
-app.post('/api/auth/login', authRateLimiter, (req: Request, res: Response) => {
+// Authentication Login Endpoint (async scrypt, per-device hashed sessions, failed-only rate limiting)
+app.post('/api/auth/login', authRateLimiter, async (req: Request, res: Response) => {
   const { username, password, railwayApiToken } = req.body;
   serverConfig = loadConfig();
 
@@ -951,20 +1022,24 @@ app.post('/api/auth/login', authRateLimiter, (req: Request, res: Response) => {
   }
 
   const userOk = typeof username === 'string' && timingSafeEqualString(username, serverConfig.username);
-  const passOk = typeof password === 'string' && verifyPassword(password, serverConfig.passwordHash);
+  const passOk = typeof password === 'string' && await verifyPasswordAsync(password, serverConfig.passwordHash);
 
   if (userOk && passOk) {
     // Transparently upgrade legacy plaintext password to scrypt hash
     if (!isScryptHash(serverConfig.passwordHash)) {
-      serverConfig.passwordHash = hashPassword(password);
+      serverConfig.passwordHash = await hashPasswordAsync(password);
     }
 
-    // Issue a fresh cryptographic token only if missing/expired so existing tabs stay alive until expiry
-    if (!serverConfig.authToken || !serverConfig.authTokenExpiresAt || Date.now() > serverConfig.authTokenExpiresAt) {
-      const session = generateSessionToken();
-      serverConfig.authToken = session.token;
-      serverConfig.authTokenExpiresAt = session.expiresAt;
-    }
+    // Always issue a unique per-device token so each device can log out independently
+    const session = generateSessionToken();
+    serverConfig.sessions = addSessionRecord(serverConfig.sessions, {
+      tokenHash: session.tokenHash,
+      expiresAt: session.expiresAt,
+      createdAt: session.createdAt
+    });
+    // Clear legacy single shared token once migrated
+    serverConfig.authToken = '';
+    delete serverConfig.authTokenExpiresAt;
 
     if (typeof railwayApiToken === 'string' && railwayApiToken.trim()) {
       serverConfig.railwayApiToken = railwayApiToken.trim().replace(/^Bearer\s+/i, '').trim();
@@ -976,8 +1051,8 @@ app.post('/api/auth/login', authRateLimiter, (req: Request, res: Response) => {
 
     res.json({
       success: true,
-      token: serverConfig.authToken,
-      expiresAt: serverConfig.authTokenExpiresAt,
+      token: session.token,
+      expiresAt: session.expiresAt,
       user: {
         username: serverConfig.username,
         role: 'Administrator',
@@ -987,6 +1062,26 @@ app.post('/api/auth/login', authRateLimiter, (req: Request, res: Response) => {
   } else {
     res.status(401).json({ success: false, error: 'نام کاربری یا رمز عبور اشتباه است' });
   }
+});
+
+// Logout endpoint - revokes current device session token server-side
+app.post('/api/auth/logout', (req: Request, res: Response) => {
+  const token = extractRequestToken(req);
+  serverConfig = loadConfig();
+  const result = revokeSessionToken(serverConfig.sessions, token);
+  serverConfig.sessions = result.sessions;
+
+  let clearedLegacy = false;
+  if (serverConfig.authToken && token && timingSafeEqualString(token, serverConfig.authToken)) {
+    serverConfig.authToken = '';
+    delete serverConfig.authTokenExpiresAt;
+    clearedLegacy = true;
+  }
+
+  if (result.removed || clearedLegacy) {
+    saveConfig(serverConfig);
+  }
+  res.json({ success: true });
 });
 
 app.get('/api/auth/me', (req: Request, res: Response) => {
@@ -1000,9 +1095,9 @@ app.get('/api/auth/me', (req: Request, res: Response) => {
   });
 });
 
-app.post('/api/auth/change-credentials', authRateLimiter, (req: Request, res: Response) => {
+app.post('/api/auth/change-credentials', changeCredentialsLimiter, async (req: Request, res: Response) => {
   const { currentPassword, newUsername, newPassword, railwayApiToken } = req.body;
-  if (typeof currentPassword !== 'string' || !verifyPassword(currentPassword, serverConfig.passwordHash)) {
+  if (typeof currentPassword !== 'string' || !await verifyPasswordAsync(currentPassword, serverConfig.passwordHash)) {
     return res.status(400).json({ error: 'رمز عبور فعلی نامعتبر است' });
   }
 
@@ -1013,10 +1108,10 @@ app.post('/api/auth/change-credentials', authRateLimiter, (req: Request, res: Re
     if (typeof newPassword !== 'string' || newPassword.length < 8) {
       return res.status(400).json({ error: 'رمز عبور جدید باید حداقل ۸ کاراکتر باشد' });
     }
-    serverConfig.passwordHash = hashPassword(newPassword);
+    serverConfig.passwordHash = await hashPasswordAsync(newPassword);
     serverConfig.mustChangePassword = false;
   } else if (!isScryptHash(serverConfig.passwordHash)) {
-    serverConfig.passwordHash = hashPassword(currentPassword);
+    serverConfig.passwordHash = await hashPasswordAsync(currentPassword);
   }
   if (typeof railwayApiToken === 'string') {
     const cleaned = railwayApiToken.trim().replace(/^Bearer\s+/i, '').trim();
@@ -1031,17 +1126,22 @@ app.post('/api/auth/change-credentials', authRateLimiter, (req: Request, res: Re
     }
   }
 
-  // Rotate session token using crypto.randomBytes with fresh expiration
+  // Rotate credentials: invalidate all prior sessions and issue a fresh token for this device
   const session = generateSessionToken();
-  serverConfig.authToken = session.token;
-  serverConfig.authTokenExpiresAt = session.expiresAt;
+  serverConfig.sessions = addSessionRecord([], {
+    tokenHash: session.tokenHash,
+    expiresAt: session.expiresAt,
+    createdAt: session.createdAt
+  });
+  serverConfig.authToken = '';
+  delete serverConfig.authTokenExpiresAt;
   saveConfig(serverConfig);
 
   res.json({
     success: true,
     message: 'اطلاعات با موفقیت تغییر کرد',
-    newToken: serverConfig.authToken,
-    expiresAt: serverConfig.authTokenExpiresAt
+    newToken: session.token,
+    expiresAt: session.expiresAt
   });
 });
 
@@ -1321,9 +1421,9 @@ let latestMetricsSnapshot: any = metricsHistory.length > 0 ? metricsHistory[metr
 let lastMetricsSampleTime = 0;
 let metricsSampleInFlight: Promise<any> | null = null;
 
-async function sampleSystemMetrics(forceRefresh = false, forceRailway = false): Promise<any> {
+async function sampleSystemMetrics(forceRefresh = false, forceRailway = false, minAgeMs = 3500): Promise<any> {
   const now = Date.now();
-  if (!forceRefresh && !forceRailway && latestMetricsSnapshot && (now - lastMetricsSampleTime) < 3500) {
+  if (!forceRefresh && !forceRailway && latestMetricsSnapshot && (now - lastMetricsSampleTime) < minAgeMs) {
     return latestMetricsSnapshot;
   }
   if (metricsSampleInFlight && !forceRailway) {
@@ -1455,7 +1555,8 @@ app.get('/api/metrics/live', async (req: Request, res: Response) => {
     res.json({
       current: snapshot,
       history: historyPayload,
-      delta: since > 0
+      delta: since > 0,
+      historyMode: since > 0 ? 'delta' : 'full'
     });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -1584,6 +1685,41 @@ app.post('/api/terminal/cwd', (req: Request, res: Response) => {
   res.status(400).json({ error: 'Invalid directory path' });
 });
 
+const TERMINAL_LOGS_DIR = path.join(os.tmpdir(), 'serverdash_term_logs');
+const TERMINAL_MAX_LOG_BYTES = 20 * 1024 * 1024; // 20 MB per command
+
+// Periodically remove old terminal log files (> 24h)
+setInterval(() => {
+  try {
+    if (!fs.existsSync(TERMINAL_LOGS_DIR)) return;
+    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+    for (const file of fs.readdirSync(TERMINAL_LOGS_DIR)) {
+      const fullPath = path.join(TERMINAL_LOGS_DIR, file);
+      try {
+        if (fs.statSync(fullPath).mtimeMs < cutoff) {
+          fs.unlinkSync(fullPath);
+        }
+      } catch {}
+    }
+  } catch {}
+}, 60 * 60 * 1000).unref?.();
+
+app.get('/api/terminal/output/:processId', (req: Request, res: Response) => {
+  const processId = String(req.params.processId || '');
+  if (!/^term_\d+$/.test(processId)) {
+    return res.status(400).json({ error: 'Invalid processId' });
+  }
+  const logPath = path.join(TERMINAL_LOGS_DIR, `${processId}.log`);
+  if (!fs.existsSync(logPath)) {
+    return res.status(404).json({ error: 'Full output log not found' });
+  }
+  if (req.query.download === '1') {
+    res.setHeader('Content-Disposition', `attachment; filename="${processId}.log"`);
+  }
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  fs.createReadStream(logPath).pipe(res);
+});
+
 // SSE Streaming Command Execution Endpoint
 app.post('/api/terminal/exec-stream', async (req: Request, res: Response) => {
   const { command, cwd } = req.body;
@@ -1628,6 +1764,38 @@ app.post('/api/terminal/exec-stream', async (req: Request, res: Response) => {
   const processId = 'term_' + Date.now();
   res.write(`data: ${JSON.stringify({ type: 'init', processId, cwd: execCwd })}\n\n`);
 
+  let logStream: fs.WriteStream | null = null;
+  let loggedBytes = 0;
+  let logCapNoticeWritten = false;
+  try {
+    fs.mkdirSync(TERMINAL_LOGS_DIR, { recursive: true, mode: 0o700 });
+    logStream = fs.createWriteStream(path.join(TERMINAL_LOGS_DIR, `${processId}.log`), { flags: 'a', mode: 0o600 });
+  } catch {}
+
+  const writeFullTerminalLog = (text: string) => {
+    if (!logStream || logStream.writableEnded) return;
+    if (loggedBytes >= TERMINAL_MAX_LOG_BYTES) {
+      if (!logCapNoticeWritten) {
+        logCapNoticeWritten = true;
+        logStream.write('\n[... server-side full log capped at 20 MB ...]\n');
+      }
+      return;
+    }
+    const byteLen = Buffer.byteLength(text, 'utf8');
+    if (loggedBytes + byteLen > TERMINAL_MAX_LOG_BYTES) {
+      const remaining = TERMINAL_MAX_LOG_BYTES - loggedBytes;
+      logStream.write(Buffer.from(text, 'utf8').subarray(0, remaining));
+      loggedBytes = TERMINAL_MAX_LOG_BYTES;
+      if (!logCapNoticeWritten) {
+        logCapNoticeWritten = true;
+        logStream.write('\n[... server-side full log capped at 20 MB ...]\n');
+      }
+      return;
+    }
+    loggedBytes += byteLen;
+    logStream.write(text);
+  };
+
   const taskData: BackgroundTask = {
     id: processId,
     name: `Terminal: ${trimmed.replace(/\s+/g, ' ').substring(0, 35)}`,
@@ -1653,6 +1821,7 @@ app.post('/api/terminal/exec-stream', async (req: Request, res: Response) => {
     child.stdout.on('data', (chunk: Buffer) => {
       const text = chunk.toString('utf-8');
       appendTaskLog(taskData, text, 2000);
+      writeFullTerminalLog(text);
       if (!res.writableEnded) {
         res.write(`data: ${JSON.stringify({ type: 'output', text })}\n\n`);
       }
@@ -1661,6 +1830,7 @@ app.post('/api/terminal/exec-stream', async (req: Request, res: Response) => {
     child.stderr.on('data', (chunk: Buffer) => {
       const text = chunk.toString('utf-8');
       appendTaskLog(taskData, text, 2000);
+      writeFullTerminalLog(text);
       if (!res.writableEnded) {
         res.write(`data: ${JSON.stringify({ type: 'output', text })}\n\n`);
       }
@@ -1676,6 +1846,7 @@ app.post('/api/terminal/exec-stream', async (req: Request, res: Response) => {
       taskData.exitCode = code;
       taskData.completedAt = new Date().toISOString();
       appendTaskLog(taskData, `\n[Process exited with code ${code ?? 0}]\n`, 2000);
+      logStream?.end();
 
       if (!res.writableEnded) {
         res.write(`data: ${JSON.stringify({ type: 'exit', exitCode: code ?? 0, cwd: updatedCwd || execCwd })}\n\n`);
@@ -2198,8 +2369,11 @@ try:
     
     if cursor.description:
         cols = [{"name": col[0]} for col in cursor.description]
-        rows = [dict(r) for r in cursor.fetchall()]
-        res = {"success": True, "type": "select", "columns": cols, "rows": rows, "changes": len(rows)}
+        MAX_ROWS = 5000
+        fetched = cursor.fetchmany(MAX_ROWS + 1)
+        truncated = len(fetched) > MAX_ROWS
+        rows = [dict(r) for r in fetched[:MAX_ROWS]]
+        res = {"success": True, "type": "select", "columns": cols, "rows": rows, "changes": len(rows), "truncated": truncated}
     else:
         res = {"success": True, "type": "exec", "changes": cursor.rowcount if cursor.rowcount >= 0 else conn.total_changes}
     conn.close()
@@ -2207,7 +2381,7 @@ try:
 except Exception as e:
     print(json.dumps({"success": False, "error": str(e)}))`;
 
-    const { stdout } = await execFileAsync('python3', ['-c', pyScript, dbPath, sql, JSON.stringify(params || [])], { maxBuffer: 1024 * 1024 * 500 });
+    const { stdout } = await execFileAsync('python3', ['-c', pyScript, dbPath, sql, JSON.stringify(params || [])], { maxBuffer: 25 * 1024 * 1024 });
     const result = JSON.parse(stdout.trim());
     if (!result.success) {
       return res.status(400).json({ error: result.error });
@@ -3430,34 +3604,40 @@ app.post('/api/files/archive/add-files', tempUpload.any() as any, async (req: Re
         zip.addFile(entryName, fileBuffer);
       }
       zip.writeZip(archivePath);
-    } else if (lower.endsWith('.tar')) {
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i];
-        const originalName = path.basename(String(filePaths[i] || file.originalname || 'file'));
-        const tempTarget = resolveSafeChildPath(path.dirname(file.path), originalName);
-        if (!tempTarget) throw new Error('نام فایل نامعتبر است');
-        safeMoveFile(file.path, tempTarget);
-        await runTar(['-rf', archivePath, '-C', path.dirname(tempTarget), '--', path.basename(tempTarget)]);
-        try { fs.unlinkSync(tempTarget); } catch {}
-      }
-    } else if (lower.endsWith('.tar.gz') || lower.endsWith('.tgz')) {
-      const tempTar = path.join(os.tmpdir(), `temp_append_${process.pid}_${Date.now()}.tar`);
+    } else if (lower.endsWith('.tar') || lower.endsWith('.tar.gz') || lower.endsWith('.tgz')) {
+      const isCompressed = !lower.endsWith('.tar');
+      const tempAddDir = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'serverdash_tar_add_'));
+      const tempTar = isCompressed
+        ? path.join(os.tmpdir(), `temp_append_${process.pid}_${Date.now()}.tar`)
+        : archivePath;
       try {
-        await gunzipToFile(archivePath, tempTar);
-
-        for (let i = 0; i < files.length; i++) {
-          const file = files[i];
-          const originalName = path.basename(String(filePaths[i] || file.originalname || 'file'));
-          const tempTarget = resolveSafeChildPath(path.dirname(file.path), originalName);
-          if (!tempTarget) throw new Error('نام فایل نامعتبر است');
-          safeMoveFile(file.path, tempTarget);
-          await runTar(['-rf', tempTar, '-C', path.dirname(tempTarget), '--', path.basename(tempTarget)]);
-          try { fs.unlinkSync(tempTarget); } catch {}
+        if (isCompressed) {
+          await gunzipToFile(archivePath, tempTar);
         }
 
-        await gzipFromFile(tempTar, archivePath);
+        const relativeNames: string[] = [];
+        for (let i = 0; i < files.length; i++) {
+          const file = files[i];
+          const rawEntry = String(filePaths[i] || file.originalname || 'file').replace(/\\/g, '/').replace(/^\/+/, '');
+          const tempTarget = resolveSafeChildPath(tempAddDir, rawEntry);
+          if (!tempTarget) throw new Error('مسیر فایل برای افزودن به آرشیو نامعتبر است');
+          await fsPromises.mkdir(path.dirname(tempTarget), { recursive: true });
+          safeMoveFile(file.path, tempTarget);
+          relativeNames.push(path.relative(tempAddDir, tempTarget).replace(/\\/g, '/'));
+        }
+
+        if (relativeNames.length > 0) {
+          await runTar(['-rf', tempTar, '-C', tempAddDir, '--', ...relativeNames]);
+        }
+
+        if (isCompressed) {
+          await gzipFromFile(tempTar, archivePath);
+        }
       } finally {
-        try { fs.unlinkSync(tempTar); } catch {}
+        await fsPromises.rm(tempAddDir, { recursive: true, force: true }).catch(() => {});
+        if (isCompressed) {
+          await fsPromises.unlink(tempTar).catch(() => {});
+        }
       }
     } else {
       throw new Error('فرمت این فایل فشرده برای افزودن فایل پشتیبانی نمی‌شود');
@@ -3697,7 +3877,10 @@ app.get('/api/processes/list', async (req: Request, res: Response) => {
     logsCount: task.totalLogCount ?? task.logs.length
   }));
 
-  const etagSeed = tasksList.map((t) => `${t.id}:${t.status}:${t.pid || 0}:${t.logsCount}`).join('|') + `|os:${osProcesses.map((p) => `${p.pid}:${p.cpu}`).join(',')}`;
+  // Omit volatile instantaneous CPU floats from ETag so 304 responses actually hit on steady servers.
+  // Coarse 10% buckets still refresh when CPU shifts significantly.
+  const etagSeed = tasksList.map((t) => `${t.id}:${t.status}:${t.pid || 0}:${t.logsCount}`).join('|')
+    + `|os:${osProcesses.map((p) => `${p.pid}:${p.stat}:${Math.floor((p.cpu || 0) / 10)}`).join(',')}`;
   let hash = 0;
   for (let i = 0; i < etagSeed.length; i++) {
     hash = ((hash << 5) - hash + etagSeed.charCodeAt(i)) | 0;
@@ -4949,7 +5132,44 @@ function getTelegramBotStatusSnapshot(includeLogs = true) {
 }
 
 app.get('/api/telegram-bot/status', (req: Request, res: Response) => {
-  res.json(getTelegramBotStatusSnapshot(true));
+  const item = backgroundTasks.get('telegram_bot_process');
+  const isRunning = item ? item.task.status === 'running' : false;
+  const logs = item?.task.logs || [];
+  const total = typeof item?.task.totalLogCount === 'number'
+    ? Math.max(item.task.totalLogCount, logs.length)
+    : logs.length;
+  const configValid = getTelegramConfigValidCached();
+  const rawOffset = req.query.offset;
+
+  const etag = `W/"tg-${isRunning ? 1 : 0}-${item?.task.pid || 0}-${configValid ? 1 : 0}-${total}"`;
+  if (req.headers['if-none-match'] === etag) {
+    return res.status(304).end();
+  }
+  res.setHeader('ETag', etag);
+
+  const base = {
+    isRunning,
+    pid: item?.task.pid,
+    startedAt: item?.task.startedAt,
+    configValid
+  };
+
+  if (rawOffset === undefined || rawOffset === '') {
+    return res.json({ ...base, logs, nextOffset: total, reset: false });
+  }
+
+  const offset = parseInt(String(rawOffset), 10);
+  if (isNaN(offset) || offset <= 0) {
+    return res.json({ ...base, logs, nextOffset: total, reset: false });
+  }
+  if (offset >= total) {
+    return res.json({ ...base, logs: [], nextOffset: total, reset: false, unchanged: true });
+  }
+  const startOffset = total - logs.length;
+  if (offset < startOffset) {
+    return res.json({ ...base, logs, nextOffset: total, reset: true });
+  }
+  return res.json({ ...base, logs: logs.slice(offset - startOffset), nextOffset: total, reset: false });
 });
 
 app.post('/api/telegram-bot/start', async (req: Request, res: Response) => {
@@ -5620,13 +5840,13 @@ async function getCachedVpnStatus(forceRefresh = false): Promise<any> {
     }
   } catch {}
 
-  // If enabled is true, run CLI once and cache for 4 seconds
+  // If enabled is true, run CLI once and cache for 15 seconds to avoid spawning Python on every SSE tick
   try {
     const data = await runVpnCli('status');
-    vpnStatusCache = { data, expiry: now + 4000 };
+    vpnStatusCache = { data, expiry: now + 15000 };
     return data;
   } catch (err: any) {
-    return {
+    const fallback = {
       running: false,
       enabled: false,
       error: err.message,
@@ -5634,6 +5854,8 @@ async function getCachedVpnStatus(forceRefresh = false): Promise<any> {
       socksProxy: '127.0.0.1:10808',
       httpProxy: '127.0.0.1:10809'
     };
+    vpnStatusCache = { data: fallback, expiry: now + 5000 };
+    return fallback;
   }
 }
 
@@ -6781,7 +7003,7 @@ app.post('/api/downloader/clear-cache', async (req: Request, res: Response) => {
 
 async function getVpnProxyConfig(): Promise<{ isRunning: boolean; httpProxy: string; socksProxy: string }> {
   try {
-    const status = await runVpnCli('status');
+    const status = await getCachedVpnStatus();
     const isRunning = Boolean(status && (status.running || status.enabled));
     const httpPort = status?.httpProxy || '127.0.0.1:10809';
     const socksPort = status?.socksProxy || '127.0.0.1:10808';
@@ -8572,102 +8794,215 @@ app.get('/api/instagram/downloader/file/:filename', async (req: Request, res: Re
   }
 });
 
-// GET /api/instagram/avatar-proxy - Stream Instagram CDN profile pictures without buffering in RAM
+// Stream an external URL via curl with DNS validation, IP pinning (when direct), and manual redirect checks
+async function streamValidatedExternalMedia(
+  req: Request,
+  res: Response,
+  initialUrl: string,
+  options: { maxTimeSec: number; contentType: string; downloadName?: string }
+) {
+  const MAX_REDIRECTS = 5;
+  const vpn = await getVpnProxyConfig();
+  let currentUrl = initialUrl;
+  let clientClosed = false;
+  let activeProc: ChildProcess | null = null;
+
+  const onClose = () => {
+    clientClosed = true;
+    if (activeProc && !activeProc.killed) {
+      activeProc.kill('SIGTERM');
+    }
+  };
+  req.once('close', onClose);
+
+  try {
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      if (clientClosed || res.writableEnded) return;
+
+      const check = await resolveAndValidateExternalHttpUrl(currentUrl);
+      if (!check.ok || !check.url || !check.hostname || !check.port || !check.resolvedIp) {
+        if (!res.headersSent && !res.writableEnded) {
+          res.status(400).end();
+        }
+        return;
+      }
+
+      const curlArgs = [
+        '-sS',
+        '-i',
+        '--max-redirs', '0',
+        '--max-time', String(options.maxTimeSec),
+        '-A', 'Mozilla/5.0'
+      ];
+      if (vpn.isRunning && vpn.httpProxy) {
+        curlArgs.push('-x', vpn.httpProxy);
+      } else {
+        // Pin DNS resolution for direct connections to block DNS rebinding
+        const resolveAddr = check.resolvedIp.includes(':') ? `[${check.resolvedIp}]` : check.resolvedIp;
+        curlArgs.push('--resolve', `${check.hostname}:${check.port}:${resolveAddr}`);
+      }
+      curlArgs.push('--', check.url);
+
+      const result = await new Promise<{ redirectUrl?: string; done: boolean }>((resolve) => {
+        const proc = spawn('curl', curlArgs, { stdio: ['ignore', 'pipe', 'ignore'] });
+        activeProc = proc;
+        let headerBuf = Buffer.alloc(0);
+        let parsedHeaders = false;
+        let headersSent = false;
+        let statusCode = 0;
+        let redirectUrl: string | undefined;
+        let isRedirect = false;
+        let settled = false;
+
+        const finish = (val: { redirectUrl?: string; done: boolean }) => {
+          if (settled) return;
+          settled = true;
+          resolve(val);
+        };
+
+        const flushBody = (chunk: Buffer) => {
+          if (clientClosed || res.writableEnded) return;
+          if (!headersSent) {
+            if (statusCode < 200 || statusCode >= 300) {
+              res.status(statusCode >= 400 ? statusCode : 502).end();
+              return;
+            }
+            headersSent = true;
+            res.setHeader('Content-Type', options.contentType);
+            res.setHeader('Cache-Control', 'public, max-age=86400');
+            if (options.downloadName) {
+              res.setHeader('Content-Disposition', `attachment; filename="${options.downloadName}"`);
+            }
+          }
+          const ok = res.write(chunk);
+          if (!ok) {
+            proc.stdout?.pause();
+            res.once('drain', () => proc.stdout?.resume());
+          }
+        };
+
+        proc.stdout?.on('data', (chunk: Buffer) => {
+          if (isRedirect) return;
+          if (parsedHeaders) {
+            flushBody(chunk);
+            return;
+          }
+          headerBuf = Buffer.concat([headerBuf, chunk]);
+          // Loop over any interim headers (e.g. HTTP/1.1 200 Connection established from proxy)
+          while (!parsedHeaders) {
+            const sepIdx = headerBuf.indexOf('\r\n\r\n');
+            if (sepIdx === -1) {
+              if (headerBuf.length > 64 * 1024) {
+                proc.kill('SIGTERM');
+                if (!res.headersSent && !res.writableEnded) res.status(502).end();
+                finish({ done: true });
+              }
+              return;
+            }
+            const headerText = headerBuf.subarray(0, sepIdx).toString('latin1');
+            const rest = headerBuf.subarray(sepIdx + 4);
+            const lines = headerText.split('\r\n');
+            const statusLine = lines[0] || '';
+            const statusMatch = statusLine.match(/^HTTP\/\d+(?:\.\d+)?\s+(\d{3})/);
+            const code = statusMatch ? parseInt(statusMatch[1], 10) : 0;
+
+            // Skip CONNECT tunnel preamble or 1xx interim responses
+            if (code === 100 || (vpn.isRunning && /connection established/i.test(statusLine))) {
+              headerBuf = rest;
+              continue;
+            }
+
+            statusCode = code;
+            parsedHeaders = true;
+
+            if ([301, 302, 303, 307, 308].includes(statusCode)) {
+              const locLine = lines.find((l) => /^location:/i.test(l));
+              const location = locLine ? locLine.slice(locLine.indexOf(':') + 1).trim() : '';
+              if (location) {
+                try {
+                  redirectUrl = new URL(location, check.url).toString();
+                  isRedirect = true;
+                  proc.kill('SIGTERM');
+                  finish({ redirectUrl, done: false });
+                  return;
+                } catch {}
+              }
+              proc.kill('SIGTERM');
+              if (!res.headersSent && !res.writableEnded) res.status(502).end();
+              finish({ done: true });
+              return;
+            }
+
+            if (rest.length > 0) {
+              flushBody(rest);
+            }
+            headerBuf = Buffer.alloc(0);
+          }
+        });
+
+        proc.on('error', () => {
+          if (!headersSent && !res.writableEnded) res.status(502).end();
+          else if (!res.writableEnded) res.end();
+          finish({ done: true });
+        });
+
+        proc.on('close', (code) => {
+          if (isRedirect && redirectUrl) {
+            finish({ redirectUrl, done: false });
+            return;
+          }
+          if (!headersSent && !res.writableEnded) {
+            res.status(code === 0 ? 404 : 502).end();
+          } else if (!res.writableEnded) {
+            res.end();
+          }
+          finish({ done: true });
+        });
+      });
+
+      if (result.done) return;
+      if (result.redirectUrl) {
+        currentUrl = result.redirectUrl;
+        continue;
+      }
+      return;
+    }
+
+    if (!res.headersSent && !res.writableEnded) {
+      res.status(502).end();
+    }
+  } finally {
+    req.off('close', onClose);
+  }
+}
+
+// GET /api/instagram/avatar-proxy - Stream Instagram CDN profile pictures with DNS & redirect SSRF protection
 app.get('/api/instagram/avatar-proxy', async (req: Request, res: Response) => {
   try {
     const rawUrl = String(req.query.url || '').trim();
-    if (!rawUrl || !isSafeExternalHttpUrl(rawUrl)) {
-      return res.status(400).end();
-    }
-    const vpn = await getVpnProxyConfig();
-    const curlArgs = ['-sSLf', '--max-time', '15', '-A', 'Mozilla/5.0'];
-    if (vpn.isRunning && vpn.httpProxy) {
-      curlArgs.push('-x', vpn.httpProxy);
-    }
-    curlArgs.push('--', rawUrl);
-
-    const proc = spawn('curl', curlArgs, { stdio: ['ignore', 'pipe', 'ignore'] });
-    let headersSent = false;
-    req.on('close', () => {
-      if (!proc.killed) proc.kill('SIGTERM');
-    });
-    proc.stdout?.on('data', (chunk) => {
-      if (!headersSent) {
-        headersSent = true;
-        res.setHeader('Content-Type', 'image/jpeg');
-        res.setHeader('Cache-Control', 'public, max-age=86400');
-      }
-      if (!res.writableEnded) res.write(chunk);
-    });
-    proc.on('error', () => {
-      if (!headersSent && !res.writableEnded) res.status(404).end();
-      else if (!res.writableEnded) res.end();
-    });
-    proc.on('close', (code) => {
-      if (!headersSent && !res.writableEnded) {
-        res.status(code === 0 ? 404 : 502).end();
-      } else if (!res.writableEnded) {
-        res.end();
-      }
+    if (!rawUrl) return res.status(400).end();
+    await streamValidatedExternalMedia(req, res, rawUrl, {
+      maxTimeSec: 15,
+      contentType: 'image/jpeg'
     });
   } catch {
     if (!res.headersSent) res.status(404).end();
   }
 });
 
-// GET /api/instagram/media-proxy - Stream Instagram video & image URLs directly to browser (zero 150MB RAM buffer)
+// GET /api/instagram/media-proxy - Stream Instagram video & image URLs with DNS & redirect SSRF protection
 app.get('/api/instagram/media-proxy', async (req: Request, res: Response) => {
   try {
     const rawUrl = String(req.query.url || '').trim();
-    if (!rawUrl || !isSafeExternalHttpUrl(rawUrl)) {
-      return res.status(400).end();
-    }
-    const vpn = await getVpnProxyConfig();
-    const curlArgs = ['-sSLf', '--max-time', '60', '-A', 'Mozilla/5.0'];
-    if (vpn.isRunning && vpn.httpProxy) {
-      curlArgs.push('-x', vpn.httpProxy);
-    }
-    curlArgs.push('--', rawUrl);
-
+    if (!rawUrl) return res.status(400).end();
     const isVideo = rawUrl.includes('.mp4') || String(req.query.type || '') === 'video';
-    const proc = spawn('curl', curlArgs, { stdio: ['ignore', 'pipe', 'ignore'] });
-    let headersSent = false;
-
-    req.on('close', () => {
-      if (!proc.killed) proc.kill('SIGTERM');
-    });
-
-    proc.stdout?.on('data', (chunk) => {
-      if (!headersSent) {
-        headersSent = true;
-        res.setHeader('Content-Type', isVideo ? 'video/mp4' : 'image/jpeg');
-        res.setHeader('Cache-Control', 'public, max-age=86400');
-        if (req.query.download === '1') {
-          const ext = isVideo ? 'mp4' : 'jpg';
-          const safeName = sanitizeDownloadFilename(String(req.query.name || ''), `instagram_media_${Date.now()}.${ext}`);
-          res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
-        }
-      }
-      if (!res.writableEnded) {
-        const ok = res.write(chunk);
-        if (!ok) {
-          proc.stdout?.pause();
-          res.once('drain', () => proc.stdout?.resume());
-        }
-      }
-    });
-
-    proc.on('error', () => {
-      if (!headersSent && !res.writableEnded) res.status(502).end();
-      else if (!res.writableEnded) res.end();
-    });
-
-    proc.on('close', (code) => {
-      if (!headersSent && !res.writableEnded) {
-        res.status(code === 0 ? 404 : 502).end();
-      } else if (!res.writableEnded) {
-        res.end();
-      }
+    const downloadName = req.query.download === '1'
+      ? sanitizeDownloadFilename(String(req.query.name || ''), `instagram_media_${Date.now()}.${isVideo ? 'mp4' : 'jpg'}`)
+      : undefined;
+    await streamValidatedExternalMedia(req, res, rawUrl, {
+      maxTimeSec: 60,
+      contentType: isVideo ? 'video/mp4' : 'image/jpeg',
+      downloadName
     });
   } catch {
     if (!res.headersSent) res.status(404).end();
@@ -8675,8 +9010,14 @@ app.get('/api/instagram/media-proxy', async (req: Request, res: Response) => {
 });
 
 // ---------------------- SHARED LIVE EVENTS SSE STREAM ----------------------
+type SseChannel = 'metrics' | 'botStatus' | 'vpnStatus' | 'youtubeState';
+const ALL_SSE_CHANNELS: SseChannel[] = ['metrics', 'botStatus', 'vpnStatus', 'youtubeState'];
+
 interface SseClientEntry {
   res: Response;
+  channels: Set<SseChannel>;
+  metricsIntervalMs: number;
+  lastMetricsSentAt: number;
   lastMetricsTs: number;
   lastBotStr: string;
   lastVpnStr: string;
@@ -8688,46 +9029,64 @@ let sharedEventsTimer: ReturnType<typeof setInterval> | null = null;
 let sharedKeepaliveTimer: ReturnType<typeof setInterval> | null = null;
 let sharedEventsTickInFlight = false;
 
-async function buildLiveEventSlices() {
+function getNeededSseChannels(): Set<SseChannel> {
+  const needed = new Set<SseChannel>();
+  for (const client of sseClients) {
+    if (client.res.writableEnded) continue;
+    for (const ch of client.channels) needed.add(ch);
+  }
+  return needed;
+}
+
+async function buildLiveEventSlices(needed: Set<SseChannel>, metricsMinAgeMs = 3500) {
+  const needMetrics = needed.has('metrics');
+  const needBot = needed.has('botStatus');
+  const needVpn = needed.has('vpnStatus');
+  const needYt = needed.has('youtubeState');
+
   const [snapshot, vpnStatus, vpnProxy] = await Promise.all([
-    sampleSystemMetrics(false, false),
-    getCachedVpnStatus().catch(() => null),
-    getVpnProxyConfig().catch(() => ({ isRunning: false, httpProxy: '', socksProxy: '' }))
+    needMetrics ? sampleSystemMetrics(false, false, metricsMinAgeMs) : Promise.resolve(null),
+    (needVpn || needYt) ? getCachedVpnStatus().catch(() => null) : Promise.resolve(null),
+    needYt ? getVpnProxyConfig().catch(() => ({ isRunning: false, httpProxy: '', socksProxy: '' })) : Promise.resolve(null)
   ]);
 
-  const botStatus = getTelegramBotStatusSnapshot(false);
+  const botStatus = needBot ? getTelegramBotStatusSnapshot(false) : null;
 
-  let potHealthy = false;
-  if (poTokenState.desiredRunning && poTokenState.isRunning) {
-    potHealthy = await pingPoTokenServer().catch(() => false);
+  let youtubeState: any = null;
+  if (needYt) {
+    let potHealthy = false;
+    if (poTokenState.desiredRunning && poTokenState.isRunning) {
+      potHealthy = await pingPoTokenServer().catch(() => false);
+    }
+    const potStatus = {
+      isRunning: Boolean(poTokenState.desiredRunning && potHealthy),
+      desiredRunning: poTokenState.desiredRunning,
+      port: poTokenState.port,
+      pid: poTokenState.pid,
+      startedAt: poTokenState.startedAt,
+      lastPingSuccess: potHealthy,
+      lastPingTime: poTokenState.lastPingTime,
+      restartCount: poTokenState.restartCount,
+      logs: poTokenState.logs.slice(-50)
+    };
+    const ytVpnStatus = {
+      vpnActive: Boolean(vpnProxy?.isRunning),
+      httpProxy: vpnProxy?.httpProxy || '',
+      socksProxy: vpnProxy?.socksProxy || '',
+      potRunning: poTokenState.isRunning,
+      potPort: poTokenState.port
+    };
+    const jobs = Array.from(youtubeDownloadJobs.values())
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .slice(0, 30);
+    youtubeState = { vpnStatus: ytVpnStatus, potStatus, jobs };
   }
-  const potStatus = {
-    isRunning: Boolean(poTokenState.desiredRunning && potHealthy),
-    desiredRunning: poTokenState.desiredRunning,
-    port: poTokenState.port,
-    pid: poTokenState.pid,
-    startedAt: poTokenState.startedAt,
-    lastPingSuccess: potHealthy,
-    lastPingTime: poTokenState.lastPingTime,
-    restartCount: poTokenState.restartCount,
-    logs: poTokenState.logs.slice(-50)
-  };
-  const ytVpnStatus = {
-    vpnActive: vpnProxy.isRunning,
-    httpProxy: vpnProxy.httpProxy,
-    socksProxy: vpnProxy.socksProxy,
-    potRunning: poTokenState.isRunning,
-    potPort: poTokenState.port
-  };
-  const jobs = Array.from(youtubeDownloadJobs.values())
-    .sort((a, b) => b.createdAt - a.createdAt)
-    .slice(0, 30);
 
   return {
     metrics: snapshot,
     botStatus,
     vpnStatus,
-    youtubeState: { vpnStatus: ytVpnStatus, potStatus, jobs }
+    youtubeState
   };
 }
 
@@ -8744,31 +9103,59 @@ function ensureSharedEventsLoop() {
       return;
     }
     if (sharedEventsTickInFlight) return;
+    const needed = getNeededSseChannels();
+    if (needed.size === 0) return;
+
     sharedEventsTickInFlight = true;
     try {
-      const slices = await buildLiveEventSlices();
-      const botStr = JSON.stringify(slices.botStatus);
-      const vpnStr = JSON.stringify(slices.vpnStatus);
-      const ytStr = JSON.stringify(slices.youtubeState);
+      const now = Date.now();
+      let metricsMinAgeMs = 3500;
+      // Only sample metrics if at least one subscriber's requested interval has elapsed
+      if (needed.has('metrics')) {
+        let anyDue = false;
+        let requestedMin = 60_000;
+        for (const client of sseClients) {
+          if (client.channels.has('metrics')) {
+            requestedMin = Math.min(requestedMin, client.metricsIntervalMs);
+            if (now - client.lastMetricsSentAt >= client.metricsIntervalMs - 250) {
+              anyDue = true;
+            }
+          }
+        }
+        metricsMinAgeMs = Math.max(1500, Math.min(3500, requestedMin - 250));
+        if (!anyDue) needed.delete('metrics');
+      }
+      if (needed.size === 0) return;
+
+      const slices = await buildLiveEventSlices(needed, metricsMinAgeMs);
+      const botStr = slices.botStatus ? JSON.stringify(slices.botStatus) : '';
+      const vpnStr = slices.vpnStatus !== null ? JSON.stringify(slices.vpnStatus) : '';
+      const ytStr = slices.youtubeState ? JSON.stringify(slices.youtubeState) : '';
 
       for (const client of sseClients) {
         if (client.res.writableEnded) {
           sseClients.delete(client);
           continue;
         }
-        if (slices.metrics.timestamp !== client.lastMetricsTs) {
+        if (
+          client.channels.has('metrics') &&
+          slices.metrics &&
+          now - client.lastMetricsSentAt >= client.metricsIntervalMs - 250 &&
+          slices.metrics.timestamp !== client.lastMetricsTs
+        ) {
           client.lastMetricsTs = slices.metrics.timestamp;
+          client.lastMetricsSentAt = now;
           writeSseEvent(client.res, 'metrics', { current: slices.metrics });
         }
-        if (botStr !== client.lastBotStr) {
+        if (client.channels.has('botStatus') && slices.botStatus && botStr !== client.lastBotStr) {
           client.lastBotStr = botStr;
           writeSseEvent(client.res, 'botStatus', slices.botStatus);
         }
-        if (vpnStr !== client.lastVpnStr) {
+        if (client.channels.has('vpnStatus') && slices.vpnStatus !== null && vpnStr !== client.lastVpnStr) {
           client.lastVpnStr = vpnStr;
           writeSseEvent(client.res, 'vpnStatus', slices.vpnStatus);
         }
-        if (ytStr !== client.lastYtStr) {
+        if (client.channels.has('youtubeState') && slices.youtubeState && ytStr !== client.lastYtStr) {
           client.lastYtStr = ytStr;
           writeSseEvent(client.res, 'youtubeState', slices.youtubeState);
         }
@@ -8778,7 +9165,7 @@ function ensureSharedEventsLoop() {
     } finally {
       sharedEventsTickInFlight = false;
     }
-  }, 4000);
+  }, 2000);
 
   sharedKeepaliveTimer = setInterval(() => {
     for (const client of sseClients) {
@@ -8807,8 +9194,24 @@ app.get('/api/events', async (req: Request, res: Response) => {
   res.setHeader('X-Accel-Buffering', 'no');
   res.flushHeaders?.();
 
+  const rawChannels = String(req.query.channels || '').trim();
+  const channels = new Set<SseChannel>();
+  if (rawChannels) {
+    for (const part of rawChannels.split(',')) {
+      const ch = part.trim() as SseChannel;
+      if (ALL_SSE_CHANNELS.includes(ch)) channels.add(ch);
+    }
+  } else {
+    ALL_SSE_CHANNELS.forEach((ch) => channels.add(ch));
+  }
+  const rawInterval = parseInt(String(req.query.metricsIntervalMs || '5000'), 10);
+  const metricsIntervalMs = Number.isFinite(rawInterval) ? Math.min(Math.max(rawInterval, 2000), 60_000) : 5000;
+
   const client: SseClientEntry = {
     res,
+    channels,
+    metricsIntervalMs,
+    lastMetricsSentAt: 0,
     lastMetricsTs: 0,
     lastBotStr: '',
     lastVpnStr: '',
@@ -8825,18 +9228,27 @@ app.get('/api/events', async (req: Request, res: Response) => {
   });
 
   try {
-    const slices = await buildLiveEventSlices();
+    const slices = await buildLiveEventSlices(channels);
     if (!res.writableEnded) {
-      client.lastMetricsTs = slices.metrics.timestamp;
-      client.lastBotStr = JSON.stringify(slices.botStatus);
-      client.lastVpnStr = JSON.stringify(slices.vpnStatus);
-      client.lastYtStr = JSON.stringify(slices.youtubeState);
-      writeSseEvent(res, 'snapshot', {
-        metrics: { current: slices.metrics, history: metricsHistory },
-        botStatus: slices.botStatus,
-        vpnStatus: slices.vpnStatus,
-        youtubeState: slices.youtubeState
-      });
+      const snapshotPayload: Record<string, any> = {};
+      if (channels.has('metrics') && slices.metrics) {
+        client.lastMetricsTs = slices.metrics.timestamp;
+        client.lastMetricsSentAt = Date.now();
+        snapshotPayload.metrics = { current: slices.metrics, history: metricsHistory };
+      }
+      if (channels.has('botStatus') && slices.botStatus) {
+        client.lastBotStr = JSON.stringify(slices.botStatus);
+        snapshotPayload.botStatus = slices.botStatus;
+      }
+      if (channels.has('vpnStatus') && slices.vpnStatus !== null) {
+        client.lastVpnStr = JSON.stringify(slices.vpnStatus);
+        snapshotPayload.vpnStatus = slices.vpnStatus;
+      }
+      if (channels.has('youtubeState') && slices.youtubeState) {
+        client.lastYtStr = JSON.stringify(slices.youtubeState);
+        snapshotPayload.youtubeState = slices.youtubeState;
+      }
+      writeSseEvent(res, 'snapshot', snapshotPayload);
     }
   } catch {}
 });

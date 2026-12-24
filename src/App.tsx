@@ -138,6 +138,13 @@ export default function App() {
   };
 
   const handleLogout = () => {
+    const currentToken = auth.token || localStorage.getItem('serverdash_token');
+    if (currentToken) {
+      fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${currentToken}` }
+      }).catch(() => {});
+    }
     localStorage.removeItem('serverdash_token');
     setAuth({ isAuthenticated: false, user: null, token: null });
   };

@@ -150,11 +150,13 @@ export const FooterResourceMonitor: React.FC<FooterResourceMonitorProps> = ({ to
       try {
         const params = new URLSearchParams();
         if (isManual) params.set('refreshRailway', '1');
-        if (lastMetricTsRef.current > 0) params.set('since', String(lastMetricTsRef.current));
+        // Request full history on manual refresh or when local chart history is still empty
+        const useDelta = !isManual && lastMetricTsRef.current > 0;
+        if (useDelta) params.set('since', String(lastMetricTsRef.current));
         const qs = params.toString();
 
         const headers: Record<string, string> = {
-          'x-auth-token': token,
+          'Authorization': `Bearer ${token}`,
           'Accept': 'application/json'
         };
         if (!isManual && metricsEtagRef.current) {
@@ -195,11 +197,13 @@ export const FooterResourceMonitor: React.FC<FooterResourceMonitorProps> = ({ to
             setRailwayError(data.current.railwayError);
           }
           if (Array.isArray(data.history) && data.history.length > 0) {
-            if (data.historyMode === 'delta') {
+            const isDelta = Boolean(data.delta) || data.historyMode === 'delta';
+            if (isDelta) {
               setHistory((prev) => {
                 const lastPrevTs = prev.length > 0 ? prev[prev.length - 1].timestamp : 0;
                 const newer = data.history.filter((pt: SystemMetrics) => pt.timestamp > lastPrevTs);
-                return newer.length > 0 ? [...prev, ...newer].slice(-30) : prev;
+                if (newer.length === 0) return prev;
+                return [...prev, ...newer].slice(-30);
               });
             } else {
               setHistory(data.history.slice(-30));
@@ -294,46 +298,43 @@ export const FooterResourceMonitor: React.FC<FooterResourceMonitorProps> = ({ to
     };
   }, [fetchRailwayInfo]);
 
-  // Shared SSE stream for metrics (when not paused & not sleeping)
+  // Shared SSE stream for metrics (respects selected intervalSec and pauses when 0 or sleeping)
   useEffect(() => {
     if (!token) return;
     const paused = intervalSec <= 0 || isSleeping;
     if (!paused && !metrics) {
       setLoading(true);
     }
-    return subscribeLiveChannel('metrics', token, paused, (payload) => {
-      if (payload?.current) {
-        setMetrics(payload.current);
-        if (typeof payload.current.timestamp === 'number') {
-          lastMetricTsRef.current = payload.current.timestamp;
+    return subscribeLiveChannel(
+      'metrics',
+      token,
+      paused,
+      (payload) => {
+        if (payload?.current) {
+          setMetrics(payload.current);
+          if (typeof payload.current.timestamp === 'number') {
+            lastMetricTsRef.current = payload.current.timestamp;
+          }
+          if (typeof payload.current.railwayConfigured === 'boolean') {
+            setRailwayConfigured(payload.current.railwayConfigured);
+          }
+          if (payload.current.railwayInfo !== undefined) {
+            setRailwayInfo(payload.current.railwayInfo);
+          }
+          if (payload.current.railwayError !== undefined) {
+            setRailwayError(payload.current.railwayError);
+          }
+          if (Array.isArray(payload.history) && payload.history.length > 0) {
+            setHistory(payload.history.slice(-30));
+          }
+          setLastUpdated(new Date());
+          setLoading(false);
+          setError(null);
         }
-        if (typeof payload.current.railwayConfigured === 'boolean') {
-          setRailwayConfigured(payload.current.railwayConfigured);
-        }
-        if (payload.current.railwayInfo !== undefined) {
-          setRailwayInfo(payload.current.railwayInfo);
-        }
-        if (payload.current.railwayError !== undefined) {
-          setRailwayError(payload.current.railwayError);
-        }
-        if (Array.isArray(payload.history)) {
-          setHistory(payload.history.slice(-30));
-        }
-        setLastUpdated(new Date());
-        setLoading(false);
-        setError(null);
-      }
-    });
+      },
+      { metricsIntervalMs: intervalSec > 0 ? intervalSec * 1000 : 5000 }
+    );
   }, [token, intervalSec, isSleeping]);
-
-  // Optional 2s high-frequency fallback poll only when user explicitly selects 2s refresh
-  useEffect(() => {
-    if (!token || intervalSec !== 2 || isSleeping) return;
-    const interval = setInterval(() => {
-      fetchMetrics(false);
-    }, 2000);
-    return () => clearInterval(interval);
-  }, [token, fetchMetrics, intervalSec, isSleeping]);
 
   // Format uptime
   const formatUptime = (totalSeconds: number | undefined): string => {

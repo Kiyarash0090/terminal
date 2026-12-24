@@ -87,13 +87,15 @@ export const TerminalView: React.FC<TerminalViewProps> = ({ token, lang }) => {
   const MAX_DOM_OUTPUT_CHARS = 180_000;
   const TRUNCATION_BANNER = '[... older terminal output truncated for UI performance ...]\n';
 
-  const appendBoundedOutput = (current: string, addition: string): string => {
+  const appendBoundedOutput = (current: string, addition: string): { text: string; truncated: boolean } => {
     const combined = current + addition;
-    if (combined.length <= MAX_DOM_OUTPUT_CHARS) return combined;
+    if (combined.length <= MAX_DOM_OUTPUT_CHARS) {
+      return { text: combined, truncated: false };
+    }
     const tail = combined.slice(-(MAX_DOM_OUTPUT_CHARS - TRUNCATION_BANNER.length));
     const firstNewline = tail.indexOf('\n');
     const cleanTail = firstNewline > 0 && firstNewline < 512 ? tail.slice(firstNewline + 1) : tail;
-    return TRUNCATION_BANNER + cleanTail;
+    return { text: TRUNCATION_BANNER + cleanTail, truncated: true };
   };
 
   useEffect(() => {
@@ -480,11 +482,15 @@ export const TerminalView: React.FC<TerminalViewProps> = ({ token, lang }) => {
         if (tItem.id !== targetTabId) return tItem;
         return {
           ...tItem,
-          history: tItem.history.map(item =>
-            item.id === itemId
-              ? { ...item, output: appendBoundedOutput(item.output, batchedText) }
-              : item
-          )
+          history: tItem.history.map(item => {
+            if (item.id !== itemId) return item;
+            const next = appendBoundedOutput(item.output, batchedText);
+            return {
+              ...item,
+              output: next.text,
+              isTruncated: Boolean(item.isTruncated || next.truncated)
+            };
+          })
         };
       }));
     };
@@ -542,7 +548,12 @@ export const TerminalView: React.FC<TerminalViewProps> = ({ token, lang }) => {
                 updateTab(targetTabId, prev => ({
                   ...prev,
                   cwd: data.cwd || prev.cwd,
-                  currentProcessId: data.processId || prev.currentProcessId
+                  currentProcessId: data.processId || prev.currentProcessId,
+                  history: data.processId
+                    ? prev.history.map(item =>
+                        item.id === itemId ? { ...item, processId: data.processId } : item
+                      )
+                    : prev.history
                 }));
               } else if (data.type === 'output') {
                 queueOutputChunk(data.text);
@@ -572,15 +583,16 @@ export const TerminalView: React.FC<TerminalViewProps> = ({ token, lang }) => {
       } else {
         updateTab(targetTabId, prev => ({
           ...prev,
-          history: prev.history.map(item =>
-            item.id === itemId
-              ? {
-                  ...item,
-                  output: appendBoundedOutput(item.output, `\n[Error: ${e.message}]`),
-                  isRunning: false
-                }
-              : item
-          )
+          history: prev.history.map(item => {
+            if (item.id !== itemId) return item;
+            const next = appendBoundedOutput(item.output, `\n[Error: ${e.message}]`);
+            return {
+              ...item,
+              output: next.text,
+              isTruncated: Boolean(item.isTruncated || next.truncated),
+              isRunning: false
+            };
+          })
         }));
       }
     } finally {
@@ -825,14 +837,46 @@ export const TerminalView: React.FC<TerminalViewProps> = ({ token, lang }) => {
     }
   };
 
-  const handleCopyLogs = () => {
+  const handleCopyLogs = async () => {
     if (!activeTab) return;
-    const fullText = activeTab.history
-      .map(item => `[${item.timestamp}] ${item.cwd}$ ${item.command}\n${item.output}`)
-      .join('\n\n');
-    navigator.clipboard.writeText(fullText);
+    const parts = await Promise.all(
+      activeTab.history.map(async (item) => {
+        let outputText = item.output;
+        if (item.isTruncated && item.processId && token) {
+          try {
+            const resp = await fetch(`/api/terminal/output/${encodeURIComponent(item.processId)}`, {
+              headers: { Authorization: `Bearer ${token}` }
+            });
+            if (resp.ok) {
+              outputText = await resp.text();
+            }
+          } catch {}
+        }
+        return `[${item.timestamp}] ${item.cwd}$ ${item.command}\n${outputText}`;
+      })
+    );
+    await navigator.clipboard.writeText(parts.join('\n\n'));
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleDownloadFullOutput = async (processId: string) => {
+    if (!token || !processId) return;
+    try {
+      const resp = await fetch(`/api/terminal/output/${encodeURIComponent(processId)}?download=1`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (!resp.ok) return;
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${processId}.log`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch {}
   };
 
   const quickPills = [
@@ -1165,6 +1209,19 @@ export const TerminalView: React.FC<TerminalViewProps> = ({ token, lang }) => {
                   <pre className={`text-neutral-800 dark:text-neutral-300 whitespace-pre-wrap break-words ${FONT_SIZES[fontSizeIdx].classPre} pl-2 border-l-2 border-neutral-300 dark:border-neutral-800 bg-white/90 dark:bg-neutral-900/40 p-2 sm:p-2.5 rounded-r-lg font-mono overflow-x-auto max-w-full select-text cursor-text border border-neutral-200/60 dark:border-transparent selection:bg-blue-600/30 dark:selection:bg-blue-600/50 selection:text-neutral-900 dark:selection:text-white`}>
                     {item.output || (item.isRunning ? 'در حال دریافت لاگ‌های اولیه...' : 'دستور بدون خروجی متنی اجرا شد.')}
                   </pre>
+                  {item.isTruncated && item.processId && (
+                    <div className="mt-1 flex items-center justify-end gap-2 text-[10px] text-amber-600 dark:text-amber-400">
+                      <span>{lang === 'fa' ? 'خروجی طولانی در نمایش کوتاه شده (نسخه کامل هنگام کپی استفاده می‌شود)' : 'Display truncated (Copy fetches full output)'}</span>
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadFullOutput(item.processId!)}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 cursor-pointer transition"
+                      >
+                        <ArrowDown className="h-3 w-3" />
+                        <span>{lang === 'fa' ? 'دانلود لاگ کامل' : 'Download full log'}</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

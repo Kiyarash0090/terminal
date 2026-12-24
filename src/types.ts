@@ -139,6 +139,8 @@ export interface TerminalHistoryItem {
   timestamp: string;
   exitCode?: number;
   isRunning?: boolean;
+  processId?: string;
+  isTruncated?: boolean;
 }
 
 export interface TerminalTab {
