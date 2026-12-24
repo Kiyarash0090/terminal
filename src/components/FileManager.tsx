@@ -220,7 +220,9 @@ export const FileManager: React.FC<FileManagerProps> = ({ token, lang }) => {
   const [viewingDbFile, setViewingDbFile] = useState<{ path: string } | null>(null);
   const [dbTables, setDbTables] = useState<string[]>([]);
   const [selectedDbTable, setSelectedDbTable] = useState<string>('');
-  const [dbTableData, setDbTableData] = useState<{ columns: { name: string; type: string }[]; rows: any[] } | null>(null);
+  const DB_PAGE_SIZE = 100;
+  const [dbTableData, setDbTableData] = useState<{ columns: { name: string; type: string }[]; rows: any[]; totalRows?: number; limit?: number; offset?: number } | null>(null);
+  const [dbPage, setDbPage] = useState<number>(0);
   const [dbLoading, setDbLoading] = useState<boolean>(false);
   const [dbError, setDbError] = useState<string | null>(null);
   const [dbSearchTerm, setDbSearchTerm] = useState<string>('');
@@ -254,7 +256,8 @@ export const FileManager: React.FC<FileManagerProps> = ({ token, lang }) => {
     setDbError(null);
     try {
       if (selectedDbTable) {
-        const res = await fetch(`/api/sqlite/table-data?path=${encodeURIComponent(viewingDbFile.path)}&table=${encodeURIComponent(selectedDbTable)}`, {
+        const offset = dbPage * DB_PAGE_SIZE;
+        const res = await fetch(`/api/sqlite/table-data?path=${encodeURIComponent(viewingDbFile.path)}&table=${encodeURIComponent(selectedDbTable)}&limit=${DB_PAGE_SIZE}&offset=${offset}`, {
           headers: { 'x-auth-token': token || '' }
         });
         if (res.ok) {
@@ -441,7 +444,12 @@ export const FileManager: React.FC<FileManagerProps> = ({ token, lang }) => {
     }
   };
 
-  // Fetch SQLite Table Data
+  // Reset pagination when table or database changes
+  useEffect(() => {
+    setDbPage(0);
+  }, [selectedDbTable, viewingDbFile]);
+
+  // Fetch SQLite Table Data (paginated)
   useEffect(() => {
     if (!viewingDbFile || !selectedDbTable) {
       setDbTableData(null);
@@ -451,7 +459,8 @@ export const FileManager: React.FC<FileManagerProps> = ({ token, lang }) => {
       setDbLoading(true);
       setDbError(null);
       try {
-        const res = await fetch(`/api/sqlite/table-data?path=${encodeURIComponent(viewingDbFile.path)}&table=${encodeURIComponent(selectedDbTable)}`, {
+        const offset = dbPage * DB_PAGE_SIZE;
+        const res = await fetch(`/api/sqlite/table-data?path=${encodeURIComponent(viewingDbFile.path)}&table=${encodeURIComponent(selectedDbTable)}&limit=${DB_PAGE_SIZE}&offset=${offset}`, {
           headers: { 'x-auth-token': token || '' }
         });
         if (res.ok) {
@@ -468,7 +477,7 @@ export const FileManager: React.FC<FileManagerProps> = ({ token, lang }) => {
       }
     };
     fetchTableData();
-  }, [selectedDbTable, viewingDbFile, token]);
+  }, [selectedDbTable, viewingDbFile, token, dbPage]);
 
   const handleCancelUpload = () => {
     uploadAbortRef.current?.abort();
@@ -2223,6 +2232,37 @@ export const FileManager: React.FC<FileManagerProps> = ({ token, lang }) => {
                             </tbody>
                           </table>
                         </div>
+
+                        {typeof dbTableData.totalRows === 'number' && dbTableData.totalRows > DB_PAGE_SIZE && (
+                          <div className="flex items-center justify-between text-xs text-neutral-600 dark:text-neutral-400 pt-1">
+                            <span>
+                              {lang === 'fa'
+                                ? `نمایش ${dbPage * DB_PAGE_SIZE + 1} تا ${Math.min((dbPage + 1) * DB_PAGE_SIZE, dbTableData.totalRows)} از ${dbTableData.totalRows} ردیف`
+                                : `Showing ${dbPage * DB_PAGE_SIZE + 1}-${Math.min((dbPage + 1) * DB_PAGE_SIZE, dbTableData.totalRows)} of ${dbTableData.totalRows} rows`}
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={dbPage === 0}
+                                onClick={() => setDbPage((p) => Math.max(0, p - 1))}
+                                className="px-2.5 py-1 rounded-lg border border-neutral-300 dark:border-neutral-700 disabled:opacity-40 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer transition"
+                              >
+                                {lang === 'fa' ? 'قبلی' : 'Previous'}
+                              </button>
+                              <span className="font-mono">
+                                {dbPage + 1} / {Math.max(1, Math.ceil(dbTableData.totalRows / DB_PAGE_SIZE))}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={(dbPage + 1) * DB_PAGE_SIZE >= dbTableData.totalRows}
+                                onClick={() => setDbPage((p) => p + 1)}
+                                className="px-2.5 py-1 rounded-lg border border-neutral-300 dark:border-neutral-700 disabled:opacity-40 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer transition"
+                              >
+                                {lang === 'fa' ? 'بعدی' : 'Next'}
+                              </button>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )}
 

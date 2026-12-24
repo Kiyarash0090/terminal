@@ -14,12 +14,14 @@ export const LoginModal: React.FC<LoginModalProps> = ({ lang, onLoginSuccess }) 
   const isFa = lang === 'fa';
 
   const [isFirstRun, setIsFirstRun] = useState<boolean | null>(null);
+  const [requiresSetupCode, setRequiresSetupCode] = useState<boolean>(false);
   const [checkingStatus, setCheckingStatus] = useState<boolean>(true);
 
   // Form states
   const [username, setUsername] = useState('admin');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [setupCode, setSetupCode] = useState('');
   const [railwayApiToken, setRailwayApiToken] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
@@ -37,6 +39,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ lang, onLoginSuccess }) 
         if (!isMounted) return;
         if (data && typeof data.isFirstRun === 'boolean') {
           setIsFirstRun(data.isFirstRun);
+          setRequiresSetupCode(Boolean(data.requiresSetupCode));
           if (data.username) {
             setUsername(data.username);
           }
@@ -94,12 +97,16 @@ export const LoginModal: React.FC<LoginModalProps> = ({ lang, onLoginSuccess }) 
     setError(null);
 
     const trimmedUsername = username.trim() || 'admin';
-    if (password.length < 6) {
-      setError(t.passMinLength);
+    if (password.length < 8) {
+      setError(isFa ? 'رمز عبور باید حداقل ۸ کاراکتر باشد' : 'Password must be at least 8 characters');
       return;
     }
     if (password !== confirmPassword) {
       setError(t.passMismatch);
+      return;
+    }
+    if (requiresSetupCode && !setupCode.trim()) {
+      setError(isFa ? 'وارد کردن کد راه‌اندازی (SETUP_CODE) الزامی است' : 'Setup code (SETUP_CODE) is required');
       return;
     }
 
@@ -112,6 +119,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ lang, onLoginSuccess }) 
         body: JSON.stringify({
           username: trimmedUsername,
           password,
+          setupCode: setupCode.trim(),
           railwayApiToken: trimmedRailway
         })
       });
@@ -232,9 +240,9 @@ export const LoginModal: React.FC<LoginModalProps> = ({ lang, onLoginSuccess }) 
                   type={showPassword ? 'text' : 'password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder={isFa ? 'حداقل ۶ کاراکتر...' : 'Minimum 6 characters...'}
+                  placeholder={isFa ? 'حداقل ۸ کاراکتر...' : 'Minimum 8 characters...'}
                   required
-                  minLength={6}
+                  minLength={8}
                   autoFocus
                   className="w-full pl-10 pr-10 rtl:pl-10 rtl:pr-10 py-2.5 rounded-2xl ios-glass-input text-sm text-neutral-900 dark:text-white font-medium outline-none"
                 />
@@ -260,7 +268,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ lang, onLoginSuccess }) 
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder={isFa ? 'تکرار مجدد رمز عبور...' : 'Re-enter password...'}
                   required
-                  minLength={6}
+                  minLength={8}
                   className="w-full pl-10 pr-10 rtl:pl-10 rtl:pr-10 py-2.5 rounded-2xl ios-glass-input text-sm text-neutral-900 dark:text-white font-medium outline-none"
                 />
                 <button
@@ -272,6 +280,25 @@ export const LoginModal: React.FC<LoginModalProps> = ({ lang, onLoginSuccess }) 
                 </button>
               </div>
             </div>
+
+            {requiresSetupCode && (
+              <div>
+                <label className="text-xs font-semibold text-amber-600 dark:text-amber-400 block mb-1.5">
+                  {isFa ? 'کد راه‌اندازی سرور (SETUP_CODE)' : 'Server Setup Code (SETUP_CODE)'}
+                </label>
+                <div className="relative" dir="ltr">
+                  <ShieldCheck className="h-4 w-4 text-amber-500 absolute left-3.5 top-3" />
+                  <input
+                    type="password"
+                    value={setupCode}
+                    onChange={(e) => setSetupCode(e.target.value)}
+                    placeholder="SETUP_CODE"
+                    required
+                    className="w-full pl-10 pr-4 py-2.5 rounded-2xl ios-glass-input text-sm font-mono text-neutral-900 dark:text-white outline-none"
+                  />
+                </div>
+              </div>
+            )}
 
             {/* Optional Railway API Token Field (One-time Setup) */}
             <div className="pt-2 border-t border-neutral-200/70 dark:border-white/10">

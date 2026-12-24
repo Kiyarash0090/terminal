@@ -100,11 +100,13 @@ def load_config():
         try:
             with open(CONFIG_PATH, "r", encoding="utf-8") as f:
                 data = json.load(f)
-                BOT_TOKEN = data.get("bot_token", "")
-                WEB_URL = data.get("web_url", "")
+                BOT_TOKEN = str(data.get("bot_token", "") or "").strip()
+                WEB_URL = str(data.get("web_url", "") or "").strip()
+                raw_admin = str(data.get("admin_user_id", "") or "").strip()
                 try:
-                    ALLOWED_USER_ID = int(data.get("admin_user_id", 0))
-                except ValueError:
+                    parsed_id = int(raw_admin)
+                    ALLOWED_USER_ID = parsed_id if parsed_id > 0 else 0
+                except (ValueError, TypeError):
                     ALLOWED_USER_ID = 0
         except Exception as e:
             logger.error(f"Error loading bot config: {e}")
@@ -137,12 +139,14 @@ def get_auth_token():
 
 # Express API Helper
 async def express_api(method: str, path: str, data: dict = None):
+    import os
     token = get_auth_token()
     headers = {
         "Authorization": f"Bearer {token}",
         "Content-Type": "application/json"
     }
-    url = f"http://127.0.0.1:3000{path}"
+    api_port = os.environ.get("SERVER_PORT") or os.environ.get("PORT") or "3000"
+    url = f"http://127.0.0.1:{api_port}{path}"
     async with aiohttp.ClientSession() as session:
         try:
             if method == "GET":
@@ -157,7 +161,7 @@ async def express_api(method: str, path: str, data: dict = None):
             logger.error(f"Express API error ({path}): {e}")
     return None
 
-# Authorization Decorator
+# Authorization Decorator (fail-closed: denies ALL users if admin_user_id is unset/invalid)
 def admin_only(func):
     async def wrapper(*args, **kwargs):
         update = None
@@ -168,14 +172,27 @@ def admin_only(func):
         if not update and 'update' in kwargs:
             update = kwargs['update']
 
-        if update and update.effective_user:
-            user_id = update.effective_user.id
-            if ALLOWED_USER_ID and user_id != ALLOWED_USER_ID:
-                await update.effective_message.reply_text(
-                    "⛔ *دسترسی غیرمجاز!*\nشما مجاز به استفاده از این ربات نیستید.",
-                    parse_mode="Markdown"
-                )
-                return
+        user_id = update.effective_user.id if (update and update.effective_user) else None
+        if not ALLOWED_USER_ID or ALLOWED_USER_ID <= 0 or user_id is None or user_id != ALLOWED_USER_ID:
+            if update and update.callback_query:
+                try:
+                    await update.callback_query.answer(
+                        "⛔ دسترسی غیرمجاز! شما مجاز به استفاده از این ربات نیستید.",
+                        show_alert=True
+                    )
+                except Exception:
+                    pass
+            elif update and update.effective_message:
+                try:
+                    msg = (
+                        "⛔ *ربات هنوز پیکربندی نشده است!*\nشناسه عددی ادمین (admin\\_user\\_id) باید در پنل تنظیم شود."
+                        if not ALLOWED_USER_ID or ALLOWED_USER_ID <= 0
+                        else "⛔ *دسترسی غیرمجاز!*\nشما مجاز به استفاده از این ربات نیستید."
+                    )
+                    await update.effective_message.reply_text(msg, parse_mode="Markdown")
+                except Exception:
+                    pass
+            return
         return await func(*args, **kwargs)
     return wrapper
 
@@ -1439,6 +1456,7 @@ async def handle_callback_query(update: Update, context: ContextTypes.DEFAULT_TY
         return
     # All file-related inline button callbacks are now processed by the dedicated file_callback_handler
 
+@admin_only
 async def file_callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """مدیریت تمام دکمه‌های شیشه‌ای بخش فایل منیجر"""
     query = update.callback_query

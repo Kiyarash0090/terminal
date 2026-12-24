@@ -10,6 +10,21 @@ import cors from 'cors';
 import compression from 'compression';
 import multer from 'multer';
 import { createRequire } from 'module';
+import {
+  hashPassword,
+  verifyPassword,
+  isScryptHash,
+  timingSafeEqualString,
+  generateSessionToken,
+  isSessionTokenValid,
+  createRateLimiter,
+  runTar,
+  gunzipToFile,
+  gzipFromFile,
+  resolveSafeChildPath,
+  isSafeExternalHttpUrl,
+  sanitizeDownloadFilename
+} from './server/security.ts';
 // Use native require if available, otherwise create it (fallback to path.join for bundled environments)
 const req = typeof require !== 'undefined' 
   ? require 
@@ -230,44 +245,35 @@ app.use(cors({
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
-// Simple in-memory rate limiter
-const rateLimitMap = new Map<string, { count: number; resetTime: number }>();
-const RATE_LIMIT_WINDOW_MS = 60_000; // 1 minute
-const RATE_LIMIT_MAX_REQUESTS = 1000; // per window for heavy batch operations
-
-function rateLimiter(req: Request, res: Response, next: NextFunction) {
-  // Skip rate limiting for VPN management, internal polling, and chunked file uploads
-  if (
-    req.path.startsWith('/vpn/') ||
-    req.path.startsWith('/system/') ||
-    req.path.startsWith('/files/upload')
-  ) {
-    return next();
-  }
-
-  const clientIp = (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.ip || req.socket.remoteAddress || 'unknown';
-  const now = Date.now();
-  const entry = rateLimitMap.get(clientIp);
-
-  if (!entry || now > entry.resetTime) {
-    rateLimitMap.set(clientIp, { count: 1, resetTime: now + RATE_LIMIT_WINDOW_MS });
-    return next();
-  }
-
-  entry.count++;
-  if (entry.count > RATE_LIMIT_MAX_REQUESTS) {
-    return res.status(429).json({ error: 'تعداد درخواست‌ها بیش از حد مجاز است. لطفاً کمی صبر کنید.' });
-  }
-  next();
+const trustProxyEnv = process.env.TRUST_PROXY;
+if (trustProxyEnv && trustProxyEnv !== '0' && trustProxyEnv !== 'false') {
+  const hops = /^\d+$/.test(trustProxyEnv) ? parseInt(trustProxyEnv, 10) : 1;
+  app.set('trust proxy', hops);
+} else {
+  app.set('trust proxy', false);
 }
 
-// Cleanup stale entries every 5 minutes
-setInterval(() => {
-  const now = Date.now();
-  for (const [key, val] of rateLimitMap.entries()) {
-    if (now > val.resetTime) rateLimitMap.delete(key);
-  }
-}, 300_000);
+// General API rate limiter (uses safe IP resolution; never blindly trusts X-Forwarded-For)
+const rateLimiter = createRateLimiter({
+  windowMs: 60_000,
+  max: 1000,
+  keyPrefix: 'api',
+  message: 'تعداد درخواست‌ها بیش از حد مجاز است. لطفاً کمی صبر کنید.',
+  skip: (req) =>
+    req.path.startsWith('/vpn/') ||
+    req.path.startsWith('/system/') ||
+    req.path.startsWith('/files/upload') ||
+    req.path === '/auth/login' ||
+    req.path === '/auth/initial-setup'
+});
+
+// Strict rate limiter for login and initial setup to block brute-force guessing
+const authRateLimiter = createRateLimiter({
+  windowMs: 15 * 60_000, // 15 minutes
+  max: 10,
+  keyPrefix: 'auth',
+  message: 'تلاش‌های ناموفق ورود بیش از حد مجاز است. لطفاً ۱۵ دقیقه دیگر تلاش کنید.'
+});
 
 app.use('/api', rateLimiter);
 
@@ -362,8 +368,9 @@ const CONFIG_FILE = path.join(process.cwd(), '.serverdash_config.json');
 
 interface ServerConfig {
   username: string;
-  passwordHash: string; // Plain/Simple hash for app
+  passwordHash: string; // scrypt$<salt>$<hash> (legacy plaintext auto-upgraded on login)
   authToken: string;
+  authTokenExpiresAt?: number;
   isConfigured?: boolean;
   mustChangePassword?: boolean;
   railwayApiToken?: string;
@@ -396,7 +403,7 @@ function loadConfig(): ServerConfig {
     isConfigured: false
   };
   try {
-    fs.writeFileSync(CONFIG_FILE, JSON.stringify(defaultConfig, null, 2));
+    fs.writeFileSync(CONFIG_FILE, JSON.stringify(defaultConfig, null, 2), { mode: 0o600 });
   } catch (e) {
     console.error('Error writing config:', e);
   }
@@ -404,7 +411,7 @@ function loadConfig(): ServerConfig {
 }
 
 function saveConfig(cfg: ServerConfig) {
-  fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg, null, 2));
+  fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg, null, 2), { mode: 0o600 });
 }
 
 let serverConfig = loadConfig();
@@ -425,11 +432,11 @@ function authMiddleware(req: Request, res: Response, next: NextFunction) {
 
   const token = authHeader ? authHeader.replace(/^Bearer\s+/i, '') : (tokenHeader || tokenQuery);
 
-  if (token && token === serverConfig.authToken) {
+  if (isSessionTokenValid(token, serverConfig.authToken, serverConfig.authTokenExpiresAt)) {
     return next();
   }
 
-  return res.status(401).json({ error: 'Unauthorized: Invalid or missing token' });
+  return res.status(401).json({ error: 'Unauthorized: Invalid or expired token' });
 }
 
 app.use('/api', authMiddleware);
@@ -865,32 +872,44 @@ async function getRailwayInfo(forceRefresh = false): Promise<{ data: any | null;
 app.get('/api/auth/status', (req: Request, res: Response) => {
   serverConfig = loadConfig();
   const isReady = !!serverConfig.isConfigured && !!serverConfig.passwordHash;
+  const configuredSetupCode = (process.env.SETUP_CODE || '').trim();
   res.json({
     isConfigured: isReady,
     isFirstRun: !isReady,
+    requiresSetupCode: !isReady && configuredSetupCode.length > 0,
     username: serverConfig.username || 'admin',
     hasRailwayToken: Boolean(getConfiguredRailwayToken())
   });
 });
 
-// Initial Setup & Master Password Creation Endpoint (First-Run only)
-app.post('/api/auth/initial-setup', (req: Request, res: Response) => {
+// Initial Setup & Master Password Creation Endpoint (First-Run only, protected by SETUP_CODE env when set)
+app.post('/api/auth/initial-setup', authRateLimiter, (req: Request, res: Response) => {
   serverConfig = loadConfig();
 
   if (serverConfig.isConfigured && serverConfig.passwordHash) {
     return res.status(400).json({ error: 'سیستم قبلاً راه‌اندازی شده است. لطفاً با نام کاربری و رمز عبور خود وارد شوید.' });
   }
 
+  const configuredSetupCode = (process.env.SETUP_CODE || '').trim();
+  if (configuredSetupCode.length > 0) {
+    const providedCode = typeof req.body?.setupCode === 'string' ? req.body.setupCode.trim() : '';
+    if (!providedCode || !timingSafeEqualString(providedCode, configuredSetupCode)) {
+      return res.status(403).json({ error: 'کد راه‌اندازی (SETUP_CODE) نامعتبر یا وارد نشده است.' });
+    }
+  }
+
   const { username, password, railwayApiToken } = req.body;
-  if (!password || typeof password !== 'string' || password.length < 6) {
-    return res.status(400).json({ error: 'رمز عبور باید حداقل ۶ کاراکتر باشد' });
+  if (!password || typeof password !== 'string' || password.length < 8) {
+    return res.status(400).json({ error: 'رمز عبور باید حداقل ۸ کاراکتر باشد' });
   }
 
   const sanitizedUsername = (username && typeof username === 'string' && username.trim()) ? username.trim() : 'admin';
+  const session = generateSessionToken();
 
   serverConfig.username = sanitizedUsername;
-  serverConfig.passwordHash = password;
-  serverConfig.authToken = 'serverdash_' + Math.random().toString(36).substring(2, 12) + Date.now().toString(36);
+  serverConfig.passwordHash = hashPassword(password);
+  serverConfig.authToken = session.token;
+  serverConfig.authTokenExpiresAt = session.expiresAt;
   serverConfig.isConfigured = true;
   delete serverConfig.mustChangePassword;
 
@@ -909,6 +928,7 @@ app.post('/api/auth/initial-setup', (req: Request, res: Response) => {
     success: true,
     message: 'راه‌اندازی اولیه و ایجاد حساب مدیر با موفقیت انجام شد',
     token: serverConfig.authToken,
+    expiresAt: serverConfig.authTokenExpiresAt,
     user: {
       username: serverConfig.username,
       role: 'Administrator',
@@ -917,8 +937,8 @@ app.post('/api/auth/initial-setup', (req: Request, res: Response) => {
   });
 });
 
-// Authentication Login Endpoint
-app.post('/api/auth/login', (req: Request, res: Response) => {
+// Authentication Login Endpoint (strictly rate-limited, scrypt verification, rotating expiring tokens)
+app.post('/api/auth/login', authRateLimiter, (req: Request, res: Response) => {
   const { username, password, railwayApiToken } = req.body;
   serverConfig = loadConfig();
 
@@ -930,17 +950,34 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
     });
   }
 
-  if (username === serverConfig.username && password === serverConfig.passwordHash) {
+  const userOk = typeof username === 'string' && timingSafeEqualString(username, serverConfig.username);
+  const passOk = typeof password === 'string' && verifyPassword(password, serverConfig.passwordHash);
+
+  if (userOk && passOk) {
+    // Transparently upgrade legacy plaintext password to scrypt hash
+    if (!isScryptHash(serverConfig.passwordHash)) {
+      serverConfig.passwordHash = hashPassword(password);
+    }
+
+    // Issue a fresh cryptographic token only if missing/expired so existing tabs stay alive until expiry
+    if (!serverConfig.authToken || !serverConfig.authTokenExpiresAt || Date.now() > serverConfig.authTokenExpiresAt) {
+      const session = generateSessionToken();
+      serverConfig.authToken = session.token;
+      serverConfig.authTokenExpiresAt = session.expiresAt;
+    }
+
     if (typeof railwayApiToken === 'string' && railwayApiToken.trim()) {
       serverConfig.railwayApiToken = railwayApiToken.trim().replace(/^Bearer\s+/i, '').trim();
-      saveConfig(serverConfig);
       railwayCache = { data: null, error: null, timestamp: 0, tokenUsed: '' };
       getRailwayInfo(true).catch(() => {});
     }
 
+    saveConfig(serverConfig);
+
     res.json({
       success: true,
       token: serverConfig.authToken,
+      expiresAt: serverConfig.authTokenExpiresAt,
       user: {
         username: serverConfig.username,
         role: 'Administrator',
@@ -963,16 +1000,23 @@ app.get('/api/auth/me', (req: Request, res: Response) => {
   });
 });
 
-app.post('/api/auth/change-credentials', (req: Request, res: Response) => {
+app.post('/api/auth/change-credentials', authRateLimiter, (req: Request, res: Response) => {
   const { currentPassword, newUsername, newPassword, railwayApiToken } = req.body;
-  if (currentPassword !== serverConfig.passwordHash) {
+  if (typeof currentPassword !== 'string' || !verifyPassword(currentPassword, serverConfig.passwordHash)) {
     return res.status(400).json({ error: 'رمز عبور فعلی نامعتبر است' });
   }
 
-  if (newUsername) serverConfig.username = newUsername;
+  if (newUsername && typeof newUsername === 'string' && newUsername.trim()) {
+    serverConfig.username = newUsername.trim();
+  }
   if (newPassword) {
-    serverConfig.passwordHash = newPassword;
+    if (typeof newPassword !== 'string' || newPassword.length < 8) {
+      return res.status(400).json({ error: 'رمز عبور جدید باید حداقل ۸ کاراکتر باشد' });
+    }
+    serverConfig.passwordHash = hashPassword(newPassword);
     serverConfig.mustChangePassword = false;
+  } else if (!isScryptHash(serverConfig.passwordHash)) {
+    serverConfig.passwordHash = hashPassword(currentPassword);
   }
   if (typeof railwayApiToken === 'string') {
     const cleaned = railwayApiToken.trim().replace(/^Bearer\s+/i, '').trim();
@@ -987,11 +1031,18 @@ app.post('/api/auth/change-credentials', (req: Request, res: Response) => {
     }
   }
 
-  // Refresh token
-  serverConfig.authToken = 'serverdash_' + Math.random().toString(36).substring(2, 12);
+  // Rotate session token using crypto.randomBytes with fresh expiration
+  const session = generateSessionToken();
+  serverConfig.authToken = session.token;
+  serverConfig.authTokenExpiresAt = session.expiresAt;
   saveConfig(serverConfig);
 
-  res.json({ success: true, message: 'اطلاعات با موفقیت تغییر کرد', newToken: serverConfig.authToken });
+  res.json({
+    success: true,
+    message: 'اطلاعات با موفقیت تغییر کرد',
+    newToken: serverConfig.authToken,
+    expiresAt: serverConfig.authTokenExpiresAt
+  });
 });
 
 // Railway Info & Token Management Endpoints
@@ -2071,13 +2122,16 @@ app.get('/api/sqlite/table-data', async (req: Request, res: Response) => {
     if (!table) {
       return res.status(400).json({ error: 'Table name is required' });
     }
-    const limitParam = req.query.limit as string;
-    const limit = (limitParam && !isNaN(parseInt(limitParam, 10))) ? parseInt(limitParam, 10) : 0;
+    const rawLimit = parseInt(String(req.query.limit ?? '100'), 10);
+    const rawOffset = parseInt(String(req.query.offset ?? '0'), 10);
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 500) : 100;
+    const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
 
     const pyScript = `import sqlite3, json, sys
 db_path = sys.argv[1]
 table_name = sys.argv[2]
 limit = int(sys.argv[3])
+offset = int(sys.argv[4])
 
 conn = sqlite3.connect(db_path)
 conn.row_factory = sqlite3.Row
@@ -2094,17 +2148,16 @@ quoted_table = '"' + table_name.replace('"', '""') + '"'
 cursor.execute(f'PRAGMA table_info({quoted_table})')
 columns = [{"name": r[1], "type": r[2]} for r in cursor.fetchall()]
 
-if limit > 0:
-    cursor.execute(f'SELECT * FROM {quoted_table} LIMIT ?', (limit,))
-else:
-    cursor.execute(f'SELECT * FROM {quoted_table}')
+cursor.execute(f'SELECT COUNT(*) FROM {quoted_table}')
+total_rows = int(cursor.fetchone()[0])
 
+cursor.execute(f'SELECT * FROM {quoted_table} LIMIT ? OFFSET ?', (limit, offset))
 rows = [dict(r) for r in cursor.fetchall()]
 conn.close()
 
-print(json.dumps({"columns": columns, "rows": rows}))`;
+print(json.dumps({"columns": columns, "rows": rows, "totalRows": total_rows, "limit": limit, "offset": offset}))`;
 
-    const { stdout } = await execFileAsync('python3', ['-c', pyScript, dbPath, table, String(limit)], { maxBuffer: 1024 * 1024 * 500 });
+    const { stdout } = await execFileAsync('python3', ['-c', pyScript, dbPath, table, String(limit), String(offset)], { maxBuffer: 1024 * 1024 * 25 });
     const result = JSON.parse(stdout.trim());
     if (result.error) {
       return res.status(400).json({ error: result.error });
@@ -2890,10 +2943,10 @@ app.post('/api/files/extract', async (req: Request, res: Response) => {
       await run7za(['x', '-y', ...passArgs, archivePath, `-o${dest}`]);
       res.json({ success: true, message: 'فایل Zip با موفقیت استخراج شد', destination: dest });
     } else if (lower.endsWith('.tar.gz') || lower.endsWith('.tgz')) {
-      await execAsync(`tar -xzf ${JSON.stringify(archivePath)} -C ${JSON.stringify(dest)}`);
+      await runTar(['-xzf', archivePath, '-C', dest]);
       res.json({ success: true, message: 'فایل tar.gz با موفقیت استخراج شد', destination: dest });
     } else if (lower.endsWith('.tar')) {
-      await execAsync(`tar -xf ${JSON.stringify(archivePath)} -C ${JSON.stringify(dest)}`);
+      await runTar(['-xf', archivePath, '-C', dest]);
       res.json({ success: true, message: 'فایل tar با موفقیت استخراج شد', destination: dest });
     } else {
       // Fallback: try 7za first, then AdmZip, then tar
@@ -2907,7 +2960,7 @@ app.post('/api/files/extract', async (req: Request, res: Response) => {
           zip.extractAllTo(dest, true);
           res.json({ success: true, message: 'فایل با موفقیت استخراج شد', destination: dest });
         } catch {
-          await execAsync(`tar -xf ${JSON.stringify(archivePath)} -C ${JSON.stringify(dest)}`);
+          await runTar(['-xf', archivePath, '-C', dest]);
           res.json({ success: true, message: 'فایل با موفقیت استخراج شد', destination: dest });
         }
       }
@@ -2992,7 +3045,7 @@ app.get('/api/files/archive/inspect', async (req: Request, res: Response) => {
     } else if (lower.endsWith('.tar.gz') || lower.endsWith('.tgz') || lower.endsWith('.tar')) {
       format = lower.endsWith('.tar') ? 'tar' : 'tar.gz';
       const flag = lower.endsWith('.tar') ? '-tvf' : '-ztvf';
-      const { stdout } = await execAsync(`tar ${flag} ${JSON.stringify(archivePath)}`);
+      const { stdout } = await runTar([flag, archivePath]);
       
       const lines = stdout.trim().split('\n').filter(Boolean);
       for (const line of lines) {
@@ -3211,7 +3264,7 @@ app.get('/api/files/archive/file', async (req: Request, res: Response) => {
       const formattedEntry = entryName.startsWith('./') ? entryName : `./${entryName}`;
       
       try {
-        const { stdout } = await execAsync(`tar ${flag} ${JSON.stringify(archivePath)} ${JSON.stringify(entryName)} -O`, {
+        const { stdout } = await runTar([flag, archivePath, '-O', '--', entryName], {
           maxBuffer: 20 * 1024 * 1024
         });
         
@@ -3231,7 +3284,7 @@ app.get('/api/files/archive/file', async (req: Request, res: Response) => {
         });
       } catch (tarErr: any) {
         try {
-          const { stdout } = await execAsync(`tar ${flag} ${JSON.stringify(archivePath)} ${JSON.stringify(formattedEntry)} -O`, {
+          const { stdout } = await runTar([flag, archivePath, '-O', '--', formattedEntry], {
             maxBuffer: 20 * 1024 * 1024
           });
           if (isDownload) {
@@ -3314,9 +3367,9 @@ app.post('/api/files/archive/extract-entries', async (req: Request, res: Respons
       res.json({ success: true, message: `${entries.length} مورد با موفقیت استخراج شد`, destination: dest });
     } else if (lower.endsWith('.tar.gz') || lower.endsWith('.tgz') || lower.endsWith('.tar')) {
       const flag = lower.endsWith('.tar') ? '-xf' : '-xzf';
-      const escapedEntries = entries.map((e: string) => JSON.stringify(e)).join(' ');
-      await execAsync(`tar ${flag} ${JSON.stringify(archivePath)} -C ${JSON.stringify(dest)} ${escapedEntries}`);
-      res.json({ success: true, message: `${entries.length} مورد با موفقیت استخراج شد`, destination: dest });
+      const safeEntries = entries.filter((e: any): e is string => typeof e === 'string' && e.length > 0 && !e.includes('\0'));
+      await runTar([flag, archivePath, '-C', dest, '--', ...safeEntries]);
+      res.json({ success: true, message: `${safeEntries.length} مورد با موفقیت استخراج شد`, destination: dest });
     } else {
       await run7za(['x', '-y', ...passArgs, archivePath, `-o${dest}`, ...entries]);
       res.json({ success: true, message: `${entries.length} مورد با موفقیت استخراج شد`, destination: dest });
@@ -3380,27 +3433,32 @@ app.post('/api/files/archive/add-files', tempUpload.any() as any, async (req: Re
     } else if (lower.endsWith('.tar')) {
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
-        const originalName = filePaths[i] || file.originalname;
-        const tempTarget = path.join(path.dirname(file.path), originalName);
+        const originalName = path.basename(String(filePaths[i] || file.originalname || 'file'));
+        const tempTarget = resolveSafeChildPath(path.dirname(file.path), originalName);
+        if (!tempTarget) throw new Error('نام فایل نامعتبر است');
         safeMoveFile(file.path, tempTarget);
-        await execAsync(`tar -rf ${JSON.stringify(archivePath)} -C ${JSON.stringify(path.dirname(tempTarget))} ${JSON.stringify(path.basename(tempTarget))}`);
+        await runTar(['-rf', archivePath, '-C', path.dirname(tempTarget), '--', path.basename(tempTarget)]);
         try { fs.unlinkSync(tempTarget); } catch {}
       }
     } else if (lower.endsWith('.tar.gz') || lower.endsWith('.tgz')) {
-      const tempTar = path.join(os.tmpdir(), `temp_append_${Date.now()}.tar`);
-      await execAsync(`gzip -dc ${JSON.stringify(archivePath)} > ${JSON.stringify(tempTar)}`);
-      
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i];
-        const originalName = filePaths[i] || file.originalname;
-        const tempTarget = path.join(path.dirname(file.path), originalName);
-        safeMoveFile(file.path, tempTarget);
-        await execAsync(`tar -rf ${JSON.stringify(tempTar)} -C ${JSON.stringify(path.dirname(tempTarget))} ${JSON.stringify(path.basename(tempTarget))}`);
-        try { fs.unlinkSync(tempTarget); } catch {}
+      const tempTar = path.join(os.tmpdir(), `temp_append_${process.pid}_${Date.now()}.tar`);
+      try {
+        await gunzipToFile(archivePath, tempTar);
+
+        for (let i = 0; i < files.length; i++) {
+          const file = files[i];
+          const originalName = path.basename(String(filePaths[i] || file.originalname || 'file'));
+          const tempTarget = resolveSafeChildPath(path.dirname(file.path), originalName);
+          if (!tempTarget) throw new Error('نام فایل نامعتبر است');
+          safeMoveFile(file.path, tempTarget);
+          await runTar(['-rf', tempTar, '-C', path.dirname(tempTarget), '--', path.basename(tempTarget)]);
+          try { fs.unlinkSync(tempTarget); } catch {}
+        }
+
+        await gzipFromFile(tempTar, archivePath);
+      } finally {
+        try { fs.unlinkSync(tempTar); } catch {}
       }
-      
-      await execAsync(`gzip -c ${JSON.stringify(tempTar)} > ${JSON.stringify(archivePath)}`);
-      try { fs.unlinkSync(tempTar); } catch {}
     } else {
       throw new Error('فرمت این فایل فشرده برای افزودن فایل پشتیبانی نمی‌شود');
     }
@@ -3459,33 +3517,38 @@ app.post('/api/files/archive/delete-entries', async (req: Request, res: Response
       res.json({ success: true, message: `${entries.length} مورد با موفقیت از آرشیو حذف شد` });
     } else if (lower.endsWith('.tar')) {
       for (const entryName of entries) {
+        if (typeof entryName !== 'string' || entryName.includes('\0')) continue;
         const formatted1 = entryName.replace(/^\.\//, '');
         const formatted2 = entryName.startsWith('./') ? entryName : `./${entryName}`;
         try {
-          await execAsync(`tar --delete -f ${JSON.stringify(archivePath)} ${JSON.stringify(formatted1)}`);
+          await runTar(['--delete', '-f', archivePath, '--', formatted1]);
         } catch {
           try {
-            await execAsync(`tar --delete -f ${JSON.stringify(archivePath)} ${JSON.stringify(formatted2)}`);
+            await runTar(['--delete', '-f', archivePath, '--', formatted2]);
           } catch {}
         }
       }
       res.json({ success: true, message: `${entries.length} مورد با موفقیت از آرشیو حذف شد` });
     } else if (lower.endsWith('.tar.gz') || lower.endsWith('.tgz')) {
-      const tempTar = path.join(os.tmpdir(), `temp_del_${Date.now()}.tar`);
-      await execAsync(`gzip -dc ${JSON.stringify(archivePath)} > ${JSON.stringify(tempTar)}`);
-      for (const entryName of entries) {
-        const formatted1 = entryName.replace(/^\.\//, '');
-        const formatted2 = entryName.startsWith('./') ? entryName : `./${entryName}`;
-        try {
-          await execAsync(`tar --delete -f ${JSON.stringify(tempTar)} ${JSON.stringify(formatted1)}`);
-        } catch {
+      const tempTar = path.join(os.tmpdir(), `temp_del_${process.pid}_${Date.now()}.tar`);
+      try {
+        await gunzipToFile(archivePath, tempTar);
+        for (const entryName of entries) {
+          if (typeof entryName !== 'string' || entryName.includes('\0')) continue;
+          const formatted1 = entryName.replace(/^\.\//, '');
+          const formatted2 = entryName.startsWith('./') ? entryName : `./${entryName}`;
           try {
-            await execAsync(`tar --delete -f ${JSON.stringify(tempTar)} ${JSON.stringify(formatted2)}`);
-          } catch {}
+            await runTar(['--delete', '-f', tempTar, '--', formatted1]);
+          } catch {
+            try {
+              await runTar(['--delete', '-f', tempTar, '--', formatted2]);
+            } catch {}
+          }
         }
+        await gzipFromFile(tempTar, archivePath);
+      } finally {
+        try { fs.unlinkSync(tempTar); } catch {}
       }
-      await execAsync(`gzip -c ${JSON.stringify(tempTar)} > ${JSON.stringify(archivePath)}`);
-      try { fs.unlinkSync(tempTar); } catch {}
       res.json({ success: true, message: `${entries.length} مورد با موفقیت از آرشیو حذف شد` });
     } else {
       res.status(400).json({ error: 'فرمت آرشیو برای حذف آیتم پشتیبانی نمی‌شود' });
@@ -3550,19 +3613,22 @@ app.post('/api/files/archive/rename-entry', async (req: Request, res: Response) 
       }
     } else if (lower.endsWith('.tar') || lower.endsWith('.tar.gz') || lower.endsWith('.tgz')) {
       const isGz = lower.endsWith('.tar.gz') || lower.endsWith('.tgz');
-      const tempTar = isGz ? path.join(os.tmpdir(), `temp_ren_${Date.now()}.tar`) : archivePath;
+      const tempTar = isGz ? path.join(os.tmpdir(), `temp_ren_${process.pid}_${Date.now()}.tar`) : archivePath;
       if (isGz) {
-        await execAsync(`gzip -dc ${JSON.stringify(archivePath)} > ${JSON.stringify(tempTar)}`);
+        await gunzipToFile(archivePath, tempTar);
       }
 
-      const tempDir = path.join(os.tmpdir(), `temp_ext_${Date.now()}`);
+      const tempDir = path.join(os.tmpdir(), `temp_ext_${process.pid}_${Date.now()}`);
       await fsPromises.mkdir(tempDir, { recursive: true });
 
       try {
-        await execAsync(`tar -xf ${JSON.stringify(tempTar)} -C ${JSON.stringify(tempDir)} ${JSON.stringify(oldEntryName)}`);
+        await runTar(['-xf', tempTar, '-C', tempDir, '--', oldEntryName]);
         
-        const extractedPath = path.join(tempDir, oldEntryName);
-        const renamedPath = path.join(tempDir, trimmedNew);
+        const extractedPath = resolveSafeChildPath(tempDir, oldEntryName);
+        const renamedPath = resolveSafeChildPath(tempDir, trimmedNew);
+        if (!extractedPath || !renamedPath) {
+          throw new Error('مسیر فایل نامعتبر است');
+        }
         
         if (fs.existsSync(extractedPath)) {
           await fsPromises.mkdir(path.dirname(renamedPath), { recursive: true });
@@ -3570,17 +3636,17 @@ app.post('/api/files/archive/rename-entry', async (req: Request, res: Response) 
           
           // Delete old entry from tar
           try {
-            await execAsync(`tar --delete -f ${JSON.stringify(tempTar)} ${JSON.stringify(oldEntryName)}`);
+            await runTar(['--delete', '-f', tempTar, '--', oldEntryName]);
           } catch {}
           
           // Append renamed entry
-          await execAsync(`tar -rf ${JSON.stringify(tempTar)} -C ${JSON.stringify(tempDir)} ${JSON.stringify(trimmedNew)}`);
+          await runTar(['-rf', tempTar, '-C', tempDir, '--', trimmedNew]);
         }
       } catch (tarErr: any) {
         throw new Error('خطا در فرآیند تغییر نام: ' + tarErr.message);
       } finally {
         if (isGz) {
-          await execAsync(`gzip -c ${JSON.stringify(tempTar)} > ${JSON.stringify(archivePath)}`);
+          try { await gzipFromFile(tempTar, archivePath); } catch {}
           try { fs.unlinkSync(tempTar); } catch {}
         }
         try {
@@ -3784,13 +3850,15 @@ app.post('/api/python/packages/uninstall', async (req: Request, res: Response) =
       return res.status(400).json({ error: 'نام کتابخانه‌ها نامعتبر است' });
     }
 
-    const pkgListStr = safePackages.map(p => `"${p}"`).join(' ');
+    const pipParts = pipCmd.trim().split(/\s+/);
+    const pipBin = pipParts[0];
+    const pipPrefix = pipParts.slice(1);
     let output = '';
     try {
-      const { stdout, stderr } = await execAsync(`${pipCmd} uninstall -y --break-system-packages ${pkgListStr}`);
+      const { stdout, stderr } = await execFileAsync(pipBin, [...pipPrefix, 'uninstall', '-y', '--break-system-packages', '--', ...safePackages]);
       output = stdout + (stderr ? '\n' + stderr : '');
     } catch (err1: any) {
-      const { stdout, stderr } = await execAsync(`${pipCmd} uninstall -y ${pkgListStr}`);
+      const { stdout, stderr } = await execFileAsync(pipBin, [...pipPrefix, 'uninstall', '-y', '--', ...safePackages]);
       output = stdout + (stderr ? '\n' + stderr : '');
     }
 
@@ -3806,15 +3874,21 @@ app.post('/api/python/packages/install', async (req: Request, res: Response) => 
     if (!packageName || typeof packageName !== 'string' || !packageName.trim()) {
       return res.status(400).json({ error: 'نام کتابخانه الزامی است' });
     }
-    const pipCmd = await getBestPipCommand();
     const pkg = packageName.trim();
+    if (!/^[a-zA-Z0-9_\-.\[\]=<>!~,@:/+]+$/.test(pkg) || pkg.startsWith('-')) {
+      return res.status(400).json({ error: 'نام کتابخانه نامعتبر است' });
+    }
+    const pipCmd = await getBestPipCommand();
+    const pipParts = pipCmd.trim().split(/\s+/);
+    const pipBin = pipParts[0];
+    const pipPrefix = pipParts.slice(1);
     
     let output = '';
     try {
-      const { stdout, stderr } = await execAsync(`${pipCmd} install "${pkg}" --break-system-packages`);
+      const { stdout, stderr } = await execFileAsync(pipBin, [...pipPrefix, 'install', '--break-system-packages', '--', pkg]);
       output = stdout + (stderr ? '\n' + stderr : '');
     } catch (err1: any) {
-      const { stdout, stderr } = await execAsync(`${pipCmd} install "${pkg}"`);
+      const { stdout, stderr } = await execFileAsync(pipBin, [...pipPrefix, 'install', '--', pkg]);
       output = stdout + (stderr ? '\n' + stderr : '');
     }
 
@@ -3829,16 +3903,19 @@ async function installPythonRequirements(workDir: string, logs: string[]): Promi
 
   logs.push(`[${new Date().toLocaleTimeString()}] Installing dependencies from requirements.txt...\n`);
   const pipCmd = await getBestPipCommand(logs);
+  const pipParts = pipCmd.trim().split(/\s+/);
+  const pipBin = pipParts[0];
+  const pipPrefix = pipParts.slice(1);
 
   try {
-    const { stdout, stderr } = await execAsync(`${pipCmd} install -r requirements.txt --break-system-packages`, { cwd: workDir });
+    const { stdout, stderr } = await execFileAsync(pipBin, [...pipPrefix, 'install', '-r', 'requirements.txt', '--break-system-packages'], { cwd: workDir });
     if (stdout) logs.push(stdout);
     if (stderr) logs.push(`[STDERR] ${stderr}`);
     logs.push(`[${new Date().toLocaleTimeString()}] Dependencies installed successfully.\n`);
   } catch (firstErr: any) {
     try {
       logs.push(`[WARN] Standard install failed (${firstErr.message}), trying without --break-system-packages...\n`);
-      const { stdout, stderr } = await execAsync(`${pipCmd} install -r requirements.txt`, { cwd: workDir });
+      const { stdout, stderr } = await execFileAsync(pipBin, [...pipPrefix, 'install', '-r', 'requirements.txt'], { cwd: workDir });
       if (stdout) logs.push(stdout);
       if (stderr) logs.push(`[STDERR] ${stderr}`);
       logs.push(`[${new Date().toLocaleTimeString()}] Dependencies installed successfully.\n`);
@@ -3938,8 +4015,12 @@ async function cloneOrUpdateGithubRepo(rawGithubUrl: string, targetWorkDir: stri
   if (gitFolderExists) {
     logs.push(`[${new Date().toLocaleTimeString()}] Existing Git repository found at ${workDir}. Pulling latest changes...\n`);
     try {
-      await execAsync(`git -C "${workDir}" fetch --all`);
-      await execAsync(`git -C "${workDir}" reset --hard origin/HEAD || git -C "${workDir}" pull`);
+      await execFileAsync('git', ['-C', workDir, 'fetch', '--all']);
+      try {
+        await execFileAsync('git', ['-C', workDir, 'reset', '--hard', 'origin/HEAD']);
+      } catch {
+        await execFileAsync('git', ['-C', workDir, 'pull']);
+      }
       logs.push(`[${new Date().toLocaleTimeString()}] Git repository updated successfully.\n`);
     } catch (err: any) {
       logs.push(`[WARN] git pull failed (${err.message}). Trying ZIP download fallback...\n`);
@@ -3948,7 +4029,7 @@ async function cloneOrUpdateGithubRepo(rawGithubUrl: string, targetWorkDir: stri
         logs.push(`[WARN] Cleaning folder and retrying git clone...\n`);
         await fsPromises.rm(workDir, { recursive: true, force: true });
         fs.mkdirSync(workDir, { recursive: true });
-        await execAsync(`git clone "${repoUrl}" "${workDir}"`);
+        await execFileAsync('git', ['clone', '--', repoUrl, workDir]);
         logs.push(`[${new Date().toLocaleTimeString()}] Repository cloned successfully into ${workDir}.\n`);
       }
     }
@@ -3960,7 +4041,7 @@ async function cloneOrUpdateGithubRepo(rawGithubUrl: string, targetWorkDir: stri
         fs.mkdirSync(workDir, { recursive: true });
       }
       logs.push(`[${new Date().toLocaleTimeString()}] Cloning GitHub repository (${repoUrl}) into ${workDir}...\n`);
-      await execAsync(`git clone "${repoUrl}" "${workDir}"`);
+      await execFileAsync('git', ['clone', '--', repoUrl, workDir]);
       logs.push(`[${new Date().toLocaleTimeString()}] Repository cloned successfully into ${workDir}.\n`);
     } catch (cloneErr: any) {
       logs.push(`[WARN] git clone failed (${cloneErr.message}). Using direct ZIP download fallback...\n`);
@@ -4195,10 +4276,11 @@ app.post('/api/processes/run-background', runMulter(tempUpload.any()), async (re
         logs.push(`[${new Date().toLocaleTimeString()}] Extracting ZIP archive into folder: ${workDir}...\n`);
         
         try {
-          await execAsync(`python3 -c "import zipfile; zipfile.ZipFile('${zipPath}', 'r').extractall('${workDir}')"`);
+          const pyExtract = 'import sys, zipfile; zipfile.ZipFile(sys.argv[1], "r").extractall(sys.argv[2])';
+          await execFileAsync('python3', ['-c', pyExtract, zipPath, workDir]);
         } catch (err: any) {
           logs.push(`[WARN] Python zipfile extraction failed, trying unzip: ${err.message}\n`);
-          await execAsync(`unzip -o "${zipPath}" -d "${workDir}"`);
+          await execFileAsync('unzip', ['-o', zipPath, '-d', workDir]);
         }
 
         await fsPromises.unlink(zipPath).catch(() => {});
@@ -4452,9 +4534,10 @@ app.post('/api/processes/update', runMulter(tempUpload.any()), async (req: Reque
         await fsPromises.mkdir(workDir, { recursive: true });
         taskData.logs.push(`[${new Date().toLocaleTimeString()}] Extracting updated ZIP archive into ${workDir}...\n`);
         try {
-          await execAsync(`python3 -c "import zipfile; zipfile.ZipFile('${zipPath}', 'r').extractall('${workDir}')"`);
+          const pyExtract = 'import sys, zipfile; zipfile.ZipFile(sys.argv[1], "r").extractall(sys.argv[2])';
+          await execFileAsync('python3', ['-c', pyExtract, zipPath, workDir]);
         } catch (err: any) {
-          await execAsync(`unzip -o "${zipPath}" -d "${workDir}"`);
+          await execFileAsync('unzip', ['-o', zipPath, '-d', workDir]);
         }
         await fsPromises.unlink(zipPath).catch(() => {});
       }
@@ -4749,10 +4832,14 @@ app.post('/api/telegram-bot/config', (req: Request, res: Response) => {
     if (!fs.existsSync(TELEGRAM_BOT_DIR)) {
       fs.mkdirSync(TELEGRAM_BOT_DIR, { recursive: true });
     }
-    const numUserId = parseInt(admin_user_id, 10);
+    const rawAdminId = String(admin_user_id ?? '').trim();
+    const numUserId = /^\d+$/.test(rawAdminId) ? parseInt(rawAdminId, 10) : 0;
+    if (rawAdminId && numUserId <= 0) {
+      return res.status(400).json({ error: 'شناسه عددی ادمین تلگرام (admin_user_id) باید یک عدد صحیح مثبت باشد.' });
+    }
     const configData = {
       bot_token: (bot_token || '').trim(),
-      admin_user_id: isNaN(numUserId) ? (admin_user_id || '').trim() : numUserId,
+      admin_user_id: numUserId > 0 ? numUserId : '',
       web_url: (web_url || '').trim(),
       alerts_enabled: Boolean(alerts_enabled),
       cpu_threshold: typeof cpu_threshold === 'number' ? cpu_threshold : 85,
@@ -4872,8 +4959,9 @@ app.post('/api/telegram-bot/start', async (req: Request, res: Response) => {
     }
 
     const cfg = JSON.parse(fs.readFileSync(TELEGRAM_CONFIG_PATH, 'utf-8'));
-    if (!cfg.bot_token || !cfg.admin_user_id) {
-      return res.status(400).json({ error: 'لطفاً توکن ربات و شناسه عددی کاربری را تنظیم کنید' });
+    const adminId = Number(cfg.admin_user_id);
+    if (!cfg.bot_token || !Number.isInteger(adminId) || adminId <= 0) {
+      return res.status(400).json({ error: 'لطفاً توکن ربات و شناسه عددی مثبت کاربری ادمین تلگرام را تنظیم کنید' });
     }
 
     // Stop existing bot if running and clean up any orphan processes
@@ -5641,7 +5729,7 @@ app.post('/api/vpn/configs/parse-npvt', tempUpload.single('file'), async (req: R
     }
 
     const parserScript = path.join(process.cwd(), 'scripts', 'npvt_parser.py');
-    const { stdout } = await execAsync(`python3 "${parserScript}" "${filePath}"`);
+    const { stdout } = await execFileAsync('python3', [parserScript, filePath], { maxBuffer: 20 * 1024 * 1024 });
     
     if (tmpPathToDelete && fs.existsSync(tmpPathToDelete)) {
       try { await fs.promises.unlink(tmpPathToDelete); } catch {}
@@ -6840,7 +6928,7 @@ app.post('/api/youtube/info', async (req: Request, res: Response) => {
         if (ytInfoInFlight.get(cacheKey) === pending) {
           ytInfoInFlight.delete(cacheKey);
         }
-      });
+      }).catch(() => {});
     }
 
     const result = await pending;
@@ -8484,69 +8572,105 @@ app.get('/api/instagram/downloader/file/:filename', async (req: Request, res: Re
   }
 });
 
-// GET /api/instagram/avatar-proxy - Proxy Instagram CDN profile pictures to avoid CORP/CORS browser blocks
+// GET /api/instagram/avatar-proxy - Stream Instagram CDN profile pictures without buffering in RAM
 app.get('/api/instagram/avatar-proxy', async (req: Request, res: Response) => {
   try {
     const rawUrl = String(req.query.url || '').trim();
-    if (!rawUrl || !rawUrl.startsWith('http')) {
+    if (!rawUrl || !isSafeExternalHttpUrl(rawUrl)) {
       return res.status(400).end();
     }
     const vpn = await getVpnProxyConfig();
-    const curlArgs = ['-sSL', '--max-time', '15', '-A', 'Mozilla/5.0'];
+    const curlArgs = ['-sSLf', '--max-time', '15', '-A', 'Mozilla/5.0'];
     if (vpn.isRunning && vpn.httpProxy) {
       curlArgs.push('-x', vpn.httpProxy);
     }
-    curlArgs.push(rawUrl);
+    curlArgs.push('--', rawUrl);
 
-    const { stdout } = await execFileAsync('curl', curlArgs, {
-      encoding: 'buffer' as any,
-      maxBuffer: 20 * 1024 * 1024
+    const proc = spawn('curl', curlArgs, { stdio: ['ignore', 'pipe', 'ignore'] });
+    let headersSent = false;
+    req.on('close', () => {
+      if (!proc.killed) proc.kill('SIGTERM');
     });
-
-    if (stdout && stdout.length > 50) {
-      res.setHeader('Content-Type', 'image/jpeg');
-      res.setHeader('Cache-Control', 'public, max-age=86400');
-      return res.send(stdout);
-    }
-    res.status(404).end();
+    proc.stdout?.on('data', (chunk) => {
+      if (!headersSent) {
+        headersSent = true;
+        res.setHeader('Content-Type', 'image/jpeg');
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+      }
+      if (!res.writableEnded) res.write(chunk);
+    });
+    proc.on('error', () => {
+      if (!headersSent && !res.writableEnded) res.status(404).end();
+      else if (!res.writableEnded) res.end();
+    });
+    proc.on('close', (code) => {
+      if (!headersSent && !res.writableEnded) {
+        res.status(code === 0 ? 404 : 502).end();
+      } else if (!res.writableEnded) {
+        res.end();
+      }
+    });
   } catch {
-    res.status(404).end();
+    if (!res.headersSent) res.status(404).end();
   }
 });
 
-// GET /api/instagram/media-proxy - Stream / proxy Instagram video & image URLs to browser
+// GET /api/instagram/media-proxy - Stream Instagram video & image URLs directly to browser (zero 150MB RAM buffer)
 app.get('/api/instagram/media-proxy', async (req: Request, res: Response) => {
   try {
     const rawUrl = String(req.query.url || '').trim();
-    if (!rawUrl || !rawUrl.startsWith('http')) {
+    if (!rawUrl || !isSafeExternalHttpUrl(rawUrl)) {
       return res.status(400).end();
     }
     const vpn = await getVpnProxyConfig();
-    const curlArgs = ['-sSL', '--max-time', '30', '-A', 'Mozilla/5.0'];
+    const curlArgs = ['-sSLf', '--max-time', '60', '-A', 'Mozilla/5.0'];
     if (vpn.isRunning && vpn.httpProxy) {
       curlArgs.push('-x', vpn.httpProxy);
     }
-    curlArgs.push(rawUrl);
+    curlArgs.push('--', rawUrl);
 
     const isVideo = rawUrl.includes('.mp4') || String(req.query.type || '') === 'video';
-    const { stdout } = await execFileAsync('curl', curlArgs, {
-      encoding: 'buffer' as any,
-      maxBuffer: 150 * 1024 * 1024
+    const proc = spawn('curl', curlArgs, { stdio: ['ignore', 'pipe', 'ignore'] });
+    let headersSent = false;
+
+    req.on('close', () => {
+      if (!proc.killed) proc.kill('SIGTERM');
     });
 
-    if (stdout && stdout.length > 50) {
-      res.setHeader('Content-Type', isVideo ? 'video/mp4' : 'image/jpeg');
-      res.setHeader('Cache-Control', 'public, max-age=86400');
-      if (req.query.download === '1') {
-        const ext = isVideo ? 'mp4' : 'jpg';
-        const name = String(req.query.name || `instagram_media_${Date.now()}.${ext}`);
-        res.setHeader('Content-Disposition', `attachment; filename="${name}"`);
+    proc.stdout?.on('data', (chunk) => {
+      if (!headersSent) {
+        headersSent = true;
+        res.setHeader('Content-Type', isVideo ? 'video/mp4' : 'image/jpeg');
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+        if (req.query.download === '1') {
+          const ext = isVideo ? 'mp4' : 'jpg';
+          const safeName = sanitizeDownloadFilename(String(req.query.name || ''), `instagram_media_${Date.now()}.${ext}`);
+          res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+        }
       }
-      return res.send(stdout);
-    }
-    res.status(404).end();
+      if (!res.writableEnded) {
+        const ok = res.write(chunk);
+        if (!ok) {
+          proc.stdout?.pause();
+          res.once('drain', () => proc.stdout?.resume());
+        }
+      }
+    });
+
+    proc.on('error', () => {
+      if (!headersSent && !res.writableEnded) res.status(502).end();
+      else if (!res.writableEnded) res.end();
+    });
+
+    proc.on('close', (code) => {
+      if (!headersSent && !res.writableEnded) {
+        res.status(code === 0 ? 404 : 502).end();
+      } else if (!res.writableEnded) {
+        res.end();
+      }
+    });
   } catch {
-    res.status(404).end();
+    if (!res.headersSent) res.status(404).end();
   }
 });
 
